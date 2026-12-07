@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { afterEach, mock, test } from "node:test";
 import {
   clearStorage,
-  fetchLifecycle,
+  fetchDashboard,
+  fetchDimension,
   fetchOptions,
   fetchOverview,
   fetchRecords,
@@ -22,11 +23,8 @@ const basePath = "/v0/management/plugins/cpa-usage-stats";
 const key = "synthetic-test-key-not-a-real-secret";
 const filters = { range: "all", model: "", provider: "", apiKey: "", authId: "", sessionId: "" };
 const endpoints = [
-  {
-    path: "/lifecycle",
-    method: "GET",
-    call: (value: string) => fetchLifecycle(value, "all", { requestId: "", traceId: "", model: "", outcome: "" }, 1),
-  },
+  { path: "/summary", method: "GET", call: (value: string) => fetchDashboard(value, filters) },
+  { path: "/summary", method: "GET", call: (value: string) => fetchDimension(value, filters, "session") },
   { path: "/summary", method: "GET", call: (value: string) => fetchOverview(value, filters) },
   { path: "/summary", method: "GET", call: (value: string) => fetchSummary(value, filters) },
   { path: "/records", method: "GET", call: (value: string) => fetchRecords(value, filters, 1, 20) },
@@ -37,25 +35,19 @@ const endpoints = [
   { path: "/storage/clear", method: "POST", call: (value: string) => clearStorage(value, "all") },
 ];
 
-test("completion view sends only its own filters and forwards cancellation", async () => {
+test("dashboard manual refresh and dimension preserve filters and cancellation", async () => {
   setBrowser();
   const controller = new AbortController();
-  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ items: [] }));
-  await fetchLifecycle(
-    key,
-    "7d",
-    { requestId: "life-1", traceId: "trace-1", model: "model-1", outcome: "canceled" },
-    2,
-    controller.signal,
-  );
-  const [input, init] = fetchMock.mock.calls[0].arguments;
-  const params = new URL(String(input)).searchParams;
-  assert.equal(params.get("view"), "events");
-  assert.equal(params.get("request_id"), "life-1");
-  assert.equal(params.get("outcome"), "canceled");
-  assert.equal(params.get("page"), "2");
-  assert.equal(params.has("failed"), false);
-  assert.equal(init?.signal, controller.signal);
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({}));
+  await fetchDashboard(key, { ...filters, range: "7d" }, controller.signal, true);
+  await fetchDimension(key, { ...filters, range: "7d" }, "session", controller.signal);
+  const params = fetchMock.mock.calls.map((call) => new URL(String(call.arguments[0])).searchParams);
+  assert.equal(params[0].get("view"), "dashboard");
+  assert.equal(params[0].get("refresh"), "true");
+  assert.equal(params[1].get("dimension"), "session");
+  assert.equal(params[1].get("range"), "7d");
+  assert.equal(params[1].has("refresh"), false);
+  assert.equal(fetchMock.mock.calls[1].arguments[1]?.signal, controller.signal);
 });
 
 test("overview selects compact projection and forwards cancellation", async () => {

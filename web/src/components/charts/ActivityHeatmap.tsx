@@ -1,41 +1,17 @@
 import { useMemo, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useFormat } from "@/hooks/use-format";
-import { useI18n } from "@/i18n/context";
+import { formatters } from "@/lib/format";
+import { buildActivityHeatmap, HEATMAP_WEEKS, type HeatmapMetric } from "@/lib/heatmap";
+import { t } from "@/lib/messages";
 import { costPerToken, type PricingTable } from "@/lib/pricing";
-import { cn, formatDisplayDateKey, parseBackendTimestamp } from "@/lib/utils";
-import type { OverviewData } from "@/types";
-
-export type HeatmapMetric = "tokens" | "requests" | "cost";
+import { cn, formatDisplayDateKey } from "@/lib/utils";
+import type { DashboardData } from "@/types";
 
 const METRICS: HeatmapMetric[] = ["tokens", "requests", "cost"];
-// 26 周：按容器宽度等分列仍能铺满，同时让每个热力点有足够面积
-const WEEKS = 26;
-const DAYS = 7;
-const DAY_MS = 86_400_000;
 
 /** 强度分档：0 为空，其余四档递增透明度。 */
 const LEVEL_CLASS = ["bg-muted/60", "bg-chart-3/25", "bg-chart-3/45", "bg-chart-3/70", "bg-chart-3"] as const;
-
-function startOfDay(date: Date): Date {
-  // 作者：long。使用北京时间的日期并锚定在 UTC 中午，避免 UTC+8 的午夜落在前一天/后一天。
-  const [year, month, day] = formatDisplayDateKey(date).split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day, 12));
-}
-
-/** 热力图按周列排布，这里取包含该日的周一作为列起点。 */
-function startOfWeek(date: Date): Date {
-  const next = startOfDay(date);
-  next.setUTCDate(next.getUTCDate() - ((next.getUTCDay() + 6) % 7));
-  return next;
-}
-
-function dayKey(date: Date): string {
-  return formatDisplayDateKey(date);
-}
-
-type Cell = { key: string; date: Date; value: number; level: number };
 
 /**
  * GitHub 风格活动热力图：按天统计，通过 tabs 切换 Token、请求、费用。
@@ -46,75 +22,28 @@ export function ActivityHeatmap({
   pricingTable,
   className,
 }: {
-  summary: OverviewData | null;
+  summary: DashboardData | null;
   pricingTable: PricingTable | null;
   className?: string;
 }) {
-  const { t } = useI18n();
-  const { formatNumber, formatTokens, formatCost } = useFormat();
+  const { formatNumber, formatTokens, formatCost } = formatters;
   const [metric, setMetric] = useState<HeatmapMetric>("requests");
 
-  const { weeks, monthLabels, max, total } = useMemo(() => {
-    // 趋势桶只有 token 总量，没有逐模型构成；费用用整体混合单价按桶 token 折算。
-    const costRate = metric === "cost" && pricingTable ? costPerToken(pricingTable, summary?.model_stats ?? []) : null;
-
-    const trend = summary?.trend ?? [];
-    const hourly = summary?.bucket === "hour";
-    const valueByDay = new Map<string, number>();
-    for (const point of trend) {
-      const date = parseBackendTimestamp(point.bucket, hourly ? "hour" : "day");
-      if (!date) continue;
-      const key = dayKey(date);
-      const value =
-        metric === "tokens"
-          ? point.tokens
-          : metric === "requests"
-            ? point.requests
-            : costRate === null
-              ? 0
-              : point.tokens * costRate;
-      valueByDay.set(key, (valueByDay.get(key) ?? 0) + value);
-    }
-    // 小时桶只覆盖当天，热力图的空档不应被误读成“当天没量”。
-    const partialDays = new Set(hourly ? [dayKey(new Date())] : []);
-
-    const today = startOfDay(new Date());
-    const firstWeek = startOfWeek(new Date(today.getTime() - (WEEKS - 1) * 7 * DAY_MS));
-    const values: number[] = [];
-    const matrix: Cell[][] = [];
-    const labels: { index: number; text: string }[] = [];
-
-    for (let week = 0; week < WEEKS; week++) {
-      const column: Cell[] = [];
-      for (let day = 0; day < DAYS; day++) {
-        const date = new Date(firstWeek.getTime() + (week * DAYS + day) * DAY_MS);
-        const key = dayKey(date);
-        const future = date.getTime() > today.getTime();
-        const value = future || partialDays.has(key) ? 0 : (valueByDay.get(key) ?? 0);
-        if (!future && !partialDays.has(key)) values.push(value);
-        column.push({ key, date, value, level: 0 });
-      }
-      const first = column[0].date;
-      if (first.getUTCDate() <= DAYS) {
-        labels.push({ index: week, text: `${first.getUTCMonth() + 1}/${first.getUTCDate()}` });
-      }
-      matrix.push(column);
-    }
-
-    const peak = Math.max(1, ...values);
-    for (const column of matrix) {
-      for (const cell of column) {
-        cell.level = cell.value <= 0 ? 0 : Math.min(4, Math.ceil((cell.value / peak) * 4));
-      }
-    }
-
-    return {
-      weeks: matrix,
-      monthLabels: labels,
-      max: peak,
-      total: values.reduce((sum, value) => sum + value, 0),
-    };
-  }, [metric, pricingTable, summary]);
+  // 作者：long。自定义价格更新不会替换价目表对象，每次渲染读取已缓存的模型计价，让费用图随编辑刷新。
+  const costRate = metric === "cost" && pricingTable ? costPerToken(pricingTable, summary?.model_stats ?? []) : null;
+  // 作者：long。跨午夜后即使查询复用了相同趋势数组，也要把日历窗口推进到北京时间的新一天。
+  const todayKey = formatDisplayDateKey(new Date());
+  const { weeks, monthLabels, max, total } = useMemo(
+    () =>
+      buildActivityHeatmap(
+        summary?.trend ?? [],
+        summary?.bucket === "hour",
+        metric,
+        costRate,
+        new Date(`${todayKey}T12:00:00Z`),
+      ),
+    [metric, costRate, summary?.trend, summary?.bucket, todayKey],
+  );
 
   const formatValue = (value: number) => {
     if (metric === "tokens") return formatTokens(value);
@@ -141,7 +70,7 @@ export function ActivityHeatmap({
         <span className="text-xs text-muted-foreground">
           {t("heatmap.summary", {
             total: formatValue(total),
-            days: formatNumber(WEEKS * DAYS),
+            days: formatNumber(HEATMAP_WEEKS * 7),
           })}
         </span>
         <Tabs value={metric} onValueChange={(value) => value && setMetric(value as HeatmapMetric)}>
@@ -169,7 +98,10 @@ export function ActivityHeatmap({
                 </span>
               ))}
             </div>
-            <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${WEEKS}, minmax(0, 1fr))` }}>
+            <div
+              className="grid flex-1 gap-1"
+              style={{ gridTemplateColumns: `repeat(${HEATMAP_WEEKS}, minmax(0, 1fr))` }}
+            >
               {weeks.map((column, weekIndex) => {
                 const label = monthLabels.find((item) => item.index === weekIndex);
                 return (
@@ -191,7 +123,7 @@ export function ActivityHeatmap({
                         />
                         <TooltipContent>
                           <span className="font-mono tabular-nums">
-                            {dayKey(cell.date)} · {formatValue(cell.value)}
+                            {formatDisplayDateKey(cell.date)} · {formatValue(cell.value)}
                           </span>
                         </TooltipContent>
                       </Tooltip>

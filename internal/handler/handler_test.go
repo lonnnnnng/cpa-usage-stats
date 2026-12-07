@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,32 +12,60 @@ import (
 	"cpa-usage-stats/internal/timezone"
 )
 
-func TestLifecycleViewValidationAndClearCounts(t *testing.T) {
+func TestDashboardAndDimensionProjection(t *testing.T) {
 	s, err := storage.New(filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.StoreLifecycle(model.RequestCompletion{RequestID: "life", Outcome: "rejected", CompletedAt: time.Now()}); err != nil {
+	if err := s.InsertBatch([]model.UsageRecord{{RequestID: "one", SessionID: "session", Model: "model", RequestedAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
-	req := model.ManagementRequest{Method: "GET", Path: APIBasePath + "/lifecycle", Query: map[string][]string{"view": {"events"}, "outcome": {"invalid"}}}
-	if response := Handle(s, nil, req, 90, model.RuntimeStats{}); response.StatusCode != 400 {
-		t.Fatal("invalid outcome accepted")
+	request := func(view, dimension string, dropped int64) map[string]json.RawMessage {
+		t.Helper()
+		response := Handle(s, nil, model.ManagementRequest{Path: APIBasePath + "/summary", Query: map[string][]string{"range": {"all"}, "view": {view}, "dimension": {dimension}}}, 90, model.RuntimeStats{DroppedRecords: dropped})
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(response.Body, &body); err != nil || response.StatusCode != 200 {
+			t.Fatalf("response %d %v", response.StatusCode, err)
+		}
+		return body
 	}
-	req.Query = map[string][]string{"range": {"all"}, "view": {"events"}, "request_id": {"life"}}
-	response := Handle(s, nil, req, 90, model.RuntimeStats{})
-	var list model.LifecycleViewResponse
-	if json.Unmarshal(response.Body, &list) != nil || list.Total != 1 || list.Items[0].Outcome != "rejected" {
-		t.Fatalf("view=%s", response.Body)
+	body := request("dashboard", "", 1)
+	for _, name := range []string{"provider_stats", "api_key_stats", "auth_stats", "session_stats", "trace_stats", "selection_stats", "failure_stats"} {
+		if _, exists := body[name]; exists {
+			t.Fatal("unexpected dashboard field " + name)
+		}
 	}
-	req.Method = "POST"
-	req.Path = APIBasePath + "/storage/clear"
-	req.Query = map[string][]string{"range": {"all"}}
-	response = Handle(s, nil, req, 90, model.RuntimeStats{})
-	var cleanup model.StorageCleanupResponse
-	if json.Unmarshal(response.Body, &cleanup) != nil || response.StatusCode != 200 || cleanup.DeletedRecords != 0 || cleanup.DeletedLifecycleRecords != 1 || cleanup.Stats.LifecycleRecordCount != 0 {
-		t.Fatalf("clear=%s", response.Body)
+	for _, name := range []string{"model_stats", "trend", "total_requests", "p95_latency_ms", "updated_at"} {
+		if _, exists := body[name]; !exists {
+			t.Fatal("missing field " + name)
+		}
+	}
+	dimension := request("dimension", "session", 0)
+	if string(dimension["updated_at"]) != string(body["updated_at"]) {
+		t.Fatal("views did not share snapshot")
+	}
+	var groups []model.GroupStat
+	if json.Unmarshal(dimension["groups"], &groups) != nil || len(groups) != 1 || groups[0].Name != "session" {
+		t.Fatal("session data lost")
+	}
+	var wg sync.WaitGroup
+	for i := int64(0); i < 12; i++ {
+		wg.Add(1)
+		go func(dropped int64) {
+			defer wg.Done()
+			body := request("dashboard", "", dropped)
+			var got int64
+			json.Unmarshal(body["dropped_records"], &got)
+			if got != dropped {
+				t.Errorf("runtime counters shared: %d != %d", got, dropped)
+			}
+		}(i)
+	}
+	wg.Wait()
+	bad := Handle(s, nil, model.ManagementRequest{Path: APIBasePath + "/summary", Query: map[string][]string{"view": {"dimension"}, "dimension": {"trace"}}}, 90, model.RuntimeStats{})
+	if bad.StatusCode != 400 {
+		t.Fatal("unknown dimension accepted")
 	}
 }
 
@@ -108,5 +137,28 @@ func TestParseCleanupRangeUsesSameBeijingBoundaries(t *testing.T) {
 	}
 	if got := timezone.FormatStorage(*end); got != "2026-10-25 16:00:00.000" {
 		t.Fatalf("7d end = %s", got)
+	}
+}
+
+func TestRetiredRouteAndUsageCleanup(t *testing.T) {
+	s, err := storage.New(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	req := model.ManagementRequest{Method: "GET", Path: APIBasePath + "/lifecycle"}
+	if response := Handle(s, nil, req, 90, model.RuntimeStats{}); response.StatusCode != 404 {
+		t.Fatal("retired route remains available")
+	}
+	if err = s.InsertBatch([]model.UsageRecord{{RequestID: "usage", RequestedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	req.Method = "POST"
+	req.Path = APIBasePath + "/storage/clear"
+	req.Query = map[string][]string{"range": {"all"}}
+	response := Handle(s, nil, req, 90, model.RuntimeStats{})
+	var cleanup model.StorageCleanupResponse
+	if json.Unmarshal(response.Body, &cleanup) != nil || response.StatusCode != 200 || cleanup.DeletedRecords != 1 || cleanup.Stats.RecordCount != 0 {
+		t.Fatalf("cleanup=%s", response.Body)
 	}
 }

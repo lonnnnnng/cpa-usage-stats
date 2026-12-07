@@ -1,6 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { LifecycleFilters, RecordsFilters } from "../types/index.ts";
-import { fetchLifecycle, fetchOptions, fetchOverview, fetchRecords, keyFingerprint, UnauthorizedError } from "./api.ts";
+import type { DimensionData, RecordsFilters } from "../types/index.ts";
+import {
+  fetchDashboard,
+  fetchDimension,
+  fetchOptions,
+  fetchRecords,
+  fetchStats,
+  keyFingerprint,
+  UnauthorizedError,
+} from "./api.ts";
 
 // 作者：long。业务接口的401也撤销会话门控，防止用户切筛选后继续提交已失效密钥。
 async function authorizedRequest<T>(request: () => Promise<T>, onUnauthorized?: () => void): Promise<T> {
@@ -12,23 +20,6 @@ async function authorizedRequest<T>(request: () => Promise<T>, onUnauthorized?: 
   }
 }
 
-export function lifecycleQueryOptions(
-  key: string,
-  range: string,
-  filters: LifecycleFilters,
-  page: number,
-  onUnauthorized?: () => void,
-) {
-  const fingerprint = keyFingerprint(key);
-  return queryOptions({
-    queryKey: ["usage", fingerprint, "lifecycle", range, filters, page],
-    queryFn: ({ signal }) => authorizedRequest(() => fetchLifecycle(key, range, filters, page, signal), onUnauthorized),
-    // 作者：long。只复用同一密钥的已显示事件，切换凭据时不能泄露前一个身份的记录。
-    placeholderData: (data, previous) => (previous?.queryKey[1] === fingerprint ? data : undefined),
-    retry: (count, error) => !(error instanceof UnauthorizedError) && count < 1,
-  });
-}
-
 // 作者：long。共享前缀让清理记录后的失效仍覆盖全部用量缓存；分页只参与明细键。
 export function usageQueryOptions(
   key: string,
@@ -37,6 +28,7 @@ export function usageQueryOptions(
   page: number,
   pageSize: number,
   onUnauthorized?: () => void,
+  refresh = false,
 ) {
   const prefix = ["usage", keyFingerprint(key)] as const;
   const shared = {
@@ -49,16 +41,24 @@ export function usageQueryOptions(
   const sameKey = <T>(data: T | undefined, previous: { queryKey: readonly unknown[] } | undefined) =>
     previous?.queryKey[1] === prefix[1] ? data : undefined;
   return {
+    stats: queryOptions({
+      queryKey: [...prefix, "stats"],
+      queryFn: ({ signal }) => fetchStats(key, signal),
+      staleTime: 0,
+      refetchOnReconnect: false,
+      retry: false,
+      retryOnMount: false,
+    }),
     options: queryOptions({
       queryKey: [...prefix, "options"],
-      queryFn: ({ signal }) => fetchOptions(key, signal),
+      queryFn: ({ signal }) => authorizedRequest(() => fetchOptions(key, signal), onUnauthorized),
       staleTime: 60_000,
       retry: false,
       retryOnMount: false,
     }),
     summary: queryOptions({
-      queryKey: [...prefix, "summary", "overview", range, filters],
-      queryFn: ({ signal }) => authorizedRequest(() => fetchOverview(key, shared, signal), onUnauthorized),
+      queryKey: [...prefix, "summary", "dashboard", range, filters],
+      queryFn: ({ signal }) => authorizedRequest(() => fetchDashboard(key, shared, signal, refresh), onUnauthorized),
       placeholderData: sameKey,
       retry,
     }),
@@ -71,4 +71,33 @@ export function usageQueryOptions(
     }),
     storageKey: [...prefix, "storage"],
   };
+}
+
+// 作者：long。未选择的维度不发请求，也不借用另一维度或另一密钥的占位结果。
+export function dimensionQueryOptions(
+  key: string,
+  range: string,
+  filters: RecordsFilters,
+  dimension: DimensionData["dimension"],
+  onUnauthorized?: () => void,
+) {
+  return queryOptions({
+    queryKey: ["usage", keyFingerprint(key), "dimension", range, filters, dimension],
+    queryFn: ({ signal }) =>
+      authorizedRequest(
+        () =>
+          fetchDimension(
+            key,
+            {
+              ...filters,
+              range,
+              failed: filters.status === "all" ? undefined : filters.status === "failed" ? "true" : "false",
+            },
+            dimension,
+            signal,
+          ),
+        onUnauthorized,
+      ),
+    retry: (count, error) => !(error instanceof UnauthorizedError) && count < 1,
+  });
 }

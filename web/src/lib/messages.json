@@ -2,39 +2,13 @@
   "common": {
     "refresh": "刷新",
     "copy": "复制",
-    "copied": "已复制",
     "cancel": "取消",
     "save": "保存",
     "search": "搜索",
-    "total": "共 {{count}} 项",
     "close": "关闭"
   },
-  "theme": {
-    "title": "主题",
-    "light": "浅色",
-    "dark": "深色",
-    "system": "跟随系统"
-  },
-  "language": {
-    "title": "语言"
-  },
-  "display": {
-    "title": "显示设置",
-    "desc": "只影响界面上的数字与金额展示，不改动任何已记录的数据。",
-    "number_style": "数字单位",
-    "number_style_localized": "跟随语言",
-    "number_style_en": "英文单位 (K/M)",
-    "number_style_hint": "词元、请求数等大数字的缩写方式。跟随语言时中文用 万/亿，英文单位固定用 K/M。",
-    "currency": "币种",
-    "currency_usd": "美元 (USD)",
-    "currency_cny": "人民币 (CNY)",
-    "currency_hint": "模型价格以美元 / 100 万词元存储，这里只决定展示时是否换算。",
-    "exchange_rate": "汇率 (1 USD = ? CNY)",
-    "exchange_rate_hint": "需要自己维护，不会自动联网更新。",
-    "exchange_rate_invalid": "汇率需要是大于 0 的数字",
-    "action": "显示设置"
-  },
   "dashboard": {
+    "snapshot_at": "统计更新于 {{time}}",
     "title": "CLIProxyAPI 用量统计",
     "range": {
       "today": "今日",
@@ -54,8 +28,7 @@
     "tabs": {
       "overview": "用量总览",
       "records": "调用明细",
-      "storage": "空间占用",
-      "lifecycle": "请求终态"
+      "storage": "空间占用"
     },
     "load_failed": "数据加载失败：{{message}}",
     "empty": {
@@ -87,7 +60,7 @@
   "overview": {
     "kpi": {
       "requests": "总请求数",
-      "tokens": "词元总消耗",
+      "tokens": "Token 总消耗",
       "latency": "平均响应 / 首字延迟",
       "cost": "预估成本",
       "success_rate": "成功率",
@@ -112,17 +85,13 @@
       "reasoning": "深度推理"
     },
     "trend": {
+      "tokens_axis": "Token 用量",
+      "requests_axis": "请求次数",
+      "tokens_legend": "Token 用量（左轴）",
+      "requests_legend": "请求次数（右轴）",
       "hourly": "按小时走势",
       "daily": "按天走势",
-      "total_tokens": "合计 {{value}}",
-      "requests_total": "请求 {{value}}",
-      "empty": "暂无趋势数据",
-      "avg_latency": "平均耗时",
-      "input_label": "输入词元",
-      "output_label": "输出词元",
-      "latency_line": "平均 {{avg}} · P95 {{p95}}",
-      "requests_ok": "成功请求",
-      "failed_requests": "失败请求"
+      "empty": "暂无趋势数据"
     },
     "dimension": {
       "title": "维度分布"
@@ -131,7 +100,6 @@
       "title": "有 {{count}} 条用量记录被丢弃",
       "desc": "内存队列已满，这部分请求没有被统计。可调大 channel_size 或减小 batch_size / flush_interval_ms 来缓解。"
     },
-    "kpi.p95": "P95 {{value}}",
     "models.unmatched_title": "未匹配定价的模型",
     "models.unmatched_desc": "共 {{count}} 个，未匹配价格的模型不参与费用统计，可点击设置单价"
   },
@@ -141,7 +109,6 @@
     "fetch": "拉取价格",
     "loading": "模型价格更新中…",
     "failed": "价格获取失败：{{message}}",
-    "refresh_title": "从 models.dev 重新拉取最新模型价格",
     "manage": "价格",
     "reset": {
       "action": "重置价格匹配",
@@ -163,12 +130,11 @@
       "input": "输入",
       "output": "输出",
       "reasoning": "思考",
-      "cache_read": "缓存读",
-      "savings": "缓存节省 ~{{value}}"
+      "cache_read": "缓存读"
     },
     "dialog": {
       "title": "自定义模型价格",
-      "desc": "为模型 {{model}} 设置单价（美元 / 100 万词元）。价格保存在本地，优先于 models.dev 目录。",
+      "desc": "为模型 {{model}} 设置单价（美元 / 100 万 Token）。价格保存在本地，优先于 models.dev 目录。",
       "input": "输入单价 (USD / 1M)",
       "output": "输出单价 (USD / 1M)",
       "cache_read": "缓存读取单价（可选）",
@@ -200,13 +166,8 @@
     },
     "th": {
       "time": "时间",
-      "status": "状态",
       "model": "模型",
-      "provider": "Provider",
-      "protocol": "协议类型",
-      "base_url": "出站 Base URL",
       "source": "站源",
-      "reasoning_effort": "推理等级",
       "mode": "模式与标记",
       "cache_rate": "缓存命中率",
       "tokens": "Tokens",
@@ -216,7 +177,6 @@
     "row": {
       "alias": "别名 {{name}}",
       "upstream": "上游 {{name}}",
-      "cache": "缓存 读 {{read}} / 写 {{write}}",
       "throughput": "{{value}} t/s",
       "status_success": "成功",
       "status_failed": "失败",
@@ -238,7 +198,6 @@
       "trace_id": "Trace ID",
       "session_id": "Session ID",
       "source": "来源",
-      "base_url": "上游 Base URL",
       "protocol": "协议类型",
       "protocol_anthropic_messages": "Anthropic · Messages（路径未提供）",
       "protocol_openai_responses": "OpenAI · Responses（路径未提供）",
@@ -282,8 +241,6 @@
       "estimate_label": "预估费用",
       "unmatched": "未匹配",
       "failure_title": "失败响应诊断（HTTP {{status}}）",
-      "failure_body": "响应体",
-      "failure_headers": "上游响应头",
       "error_type": "错误类型",
       "executor": "执行器类型",
       "parent_session": "父会话 ID"
@@ -317,7 +274,7 @@
     "oldest": "最早记录",
     "newest": "最新记录",
     "reclaimable": "可回收空间",
-    "retention_hint": "用量与请求终态均按保留天数自动清理，后台每12小时执行；终态缺少完成时间时按接收时间计算。",
+    "retention_hint": "用量记录按保留天数自动清理，后台每 12 小时执行。",
     "reclaimable_hint": "SQLite 删除记录后不会立即缩小文件；回收会对数据库执行 VACUUM 并截断 WAL。",
     "reclaim": "回收空间",
     "reclaim_title": "回收数据库空间？",
@@ -329,16 +286,15 @@
     "load_failed": "空间信息加载失败：{{message}}",
     "clear_data": "清理数据",
     "clearing": "清理中...",
-    "clear_title": "清理用量与终态数据？",
-    "clear_desc": "删除选定时间范围内的调用明细与请求终态事件，删除后无法恢复；数据库会自动压缩。终态按完成时间筛选，缺失时按接收时间。",
+    "clear_title": "清理用量数据？",
+    "clear_desc": "删除选定时间范围内的调用明细，删除后无法恢复；数据库会自动压缩。",
     "clear_today": "今天",
     "clear_7d": "近 7 天",
     "clear_30d": "近 30 天",
     "clear_all": "全部数据",
     "clear_confirm": "确认清理",
-    "cleared": "已清理 {{count}} 条用量记录、{{lifecycle}} 条终态事件",
-    "clear_failed": "清理失败：{{message}}",
-    "lifecycle_records": "终态记录 {{count}} 条"
+    "cleared": "已清理 {{count}} 条用量记录",
+    "clear_failed": "清理失败：{{message}}"
   },
   "auth": {
     "title": "需要管理密钥",
@@ -346,13 +302,12 @@
   },
   "usage_chart": {
     "metric_label": "当前指标",
-    "metric_tokens": "词元",
+    "metric_tokens": "Token",
     "metric_cost": "费用",
     "metric_requests": "请求",
     "metric_speed": "速度",
     "metric_latency": "耗时",
     "tps": "{{value}} tokens/s",
-    "tps_short": "{{value}}/s",
     "empty": "当前范围内没有可用的用量数据",
     "cost_unavailable": "定价表未就绪，无法折算费用",
     "dim_model": "模型",
@@ -363,8 +318,8 @@
   },
   "heatmap": {
     "title": "活动热力图",
-    "summary": "近 {{days}} 天共 {{total}}",
-    "metric_tokens": "词元",
+    "summary": "当前筛选 · 图示 {{days}} 天合计 {{total}}",
+    "metric_tokens": "Token",
     "metric_requests": "请求",
     "metric_cost": "费用",
     "weekday_mon": "一",
@@ -373,30 +328,5 @@
     "less": "少",
     "more": "多",
     "empty": "当前范围内没有可用的活动数据"
-  },
-  "lifecycle": {
-    "title": "请求终态事件",
-    "description": "展示 CPA 已上报的成功、失败、拒绝与取消事件，包含没有 Token 用量的请求。事件可能延迟到达，未收到事件不代表请求仍在执行。终态 ID 与调用明细的执行 ID 不同。",
-    "request_id": "终态 Request ID",
-    "model_filter": "模型（精确匹配）",
-    "model": "模型 / 协议",
-    "requested": "请求模型",
-    "outcome": "终态",
-    "all": "全部终态",
-    "succeeded": "成功",
-    "failed": "失败",
-    "rejected": "已拒绝",
-    "canceled": "已取消",
-    "reset": "重置",
-    "completed": "完成时间",
-    "received": "接收时间",
-    "started": "开始时间",
-    "duration": "执行耗时",
-    "details": "查看详情",
-    "received_fallback": "按接收时间",
-    "no_status": "未提供 HTTP 状态",
-    "empty": "当前范围内没有匹配的终态事件",
-    "count": "共 {{count}} 条终态事件",
-    "not_loaded": "终态数据尚未加载，请连接或刷新重试。"
   }
 }

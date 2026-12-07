@@ -2,8 +2,7 @@ import { cn } from "cn";
 
 export { cn };
 
-// 与展示偏好相关的 formatNumber / formatTokens / formatCost / formatUnitPrice 在 @/lib/format，
-// 由 useFormat() 按用户的数字单位与币种设置构造，见 hooks/use-format.tsx。
+// 数字统一使用 K/M，金额使用美元；共享格式化函数位于 @/lib/format。
 
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0ms";

@@ -66,7 +66,6 @@ export interface SummaryData {
   selection_stats: GroupStat[];
   unique_traces: number;
   unique_sessions: number;
-  lifecycle: LifecycleSummary;
   failure_stats: FailureStat[];
   bucket: "hour" | "day";
   trend: TrendPoint[];
@@ -75,43 +74,17 @@ export interface SummaryData {
 /** 作者：long。首页不下载按请求增长的关联明细，完整接口的类型保持独立。 */
 export type OverviewData = Omit<
   SummaryData,
-  "trace_stats" | "selection_stats" | "unique_traces" | "unique_sessions" | "lifecycle" | "failure_stats"
+  "trace_stats" | "selection_stats" | "unique_traces" | "unique_sessions" | "failure_stats"
 >;
 
-export interface LifecycleSummary {
-  total: number;
-  succeeded: number;
-  failed: number;
-  rejected: number;
-  canceled: number;
-}
+export type DashboardData = Omit<OverviewData, "provider_stats" | "api_key_stats" | "auth_stats" | "session_stats"> & {
+  updated_at: string;
+};
 
-export type LifecycleOutcome = "succeeded" | "failed" | "rejected" | "canceled";
-export interface LifecycleFilters {
-  requestId: string;
-  traceId: string;
-  model: string;
-  outcome: LifecycleOutcome | "";
-}
-export interface LifecycleEvent {
-  request_id: string;
-  trace_id: string;
-  source_format: string;
-  model: string;
-  requested_model: string;
-  stream: boolean;
-  outcome: LifecycleOutcome;
-  status_code: number;
-  error?: string;
-  started_at?: string;
-  completed_at?: string;
-  received_at: string;
-}
-export interface LifecycleListResponse {
-  total: number;
-  page: number;
-  page_size: number;
-  items: LifecycleEvent[];
+export interface DimensionData {
+  dimension: "model" | "provider" | "key" | "auth" | "session";
+  groups: GroupStat[];
+  updated_at: string;
 }
 
 export interface StoredRecord {
@@ -193,7 +166,6 @@ export interface StorageStats {
   shm_size_bytes: number;
   total_size_bytes: number;
   record_count: number;
-  lifecycle_record_count: number;
   oldest_record_at?: string;
   newest_record_at?: string;
   reclaimable_bytes: number;
@@ -204,7 +176,6 @@ export type StorageCleanupRange = "today" | "7d" | "30d" | "all";
 
 export interface StorageCleanupResponse {
   deleted_records: number;
-  deleted_lifecycle_records: number;
   stats: StorageStats;
 }
 

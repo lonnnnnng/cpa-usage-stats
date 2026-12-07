@@ -23,9 +23,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useFormat } from "@/hooks/use-format";
 import type { PricingState } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
 import {
   DIMENSION_LABEL_KEY,
   latencyTone,
@@ -38,13 +38,17 @@ import {
 } from "@/lib/metrics";
 import { groupCostDetails, type ModelPrice, type PriceSuggestion, suggestPrices, totalCost } from "@/lib/pricing";
 import { formatDuration, formatPercent } from "@/lib/utils";
-import type { OverviewData } from "@/types";
+import type { DashboardData, GroupStat } from "@/types";
 
 /** 概览拆成多个页签后，每块内容都吃同一份 summary，由 Dashboard 按页签分发。 */
 interface OverviewSectionProps {
-  summary: OverviewData | null;
+  summary: DashboardData | null;
   loading: boolean;
   pricing: PricingState;
+  dimension: UsageDimension;
+  onDimensionChange: (value: UsageDimension) => void;
+  dimensionGroups: GroupStat[];
+  dimensionLoading: boolean;
 }
 
 /**
@@ -86,11 +90,17 @@ function MetricCell({
 }
 
 /** 用量总览：KPI + 用量走势 + 维度分布 + Token 构成 + 活动热力图 */
-export function OverviewSummary({ summary, loading, pricing }: OverviewSectionProps) {
-  const { t } = useI18n();
-  const { formatNumber, formatTokens, formatCost } = useFormat();
+export function OverviewSummary({
+  summary,
+  loading,
+  pricing,
+  dimension,
+  onDimensionChange,
+  dimensionGroups,
+  dimensionLoading,
+}: OverviewSectionProps) {
+  const { formatNumber, formatTokens, formatCost } = formatters;
   const [metric, setMetric] = useState<UsageMetric>("tokens");
-  const [dimension, setDimension] = useState<UsageDimension>("model");
 
   const models = summary?.model_stats ?? [];
   const hourly = summary?.bucket === "hour";
@@ -225,23 +235,10 @@ export function OverviewSummary({ summary, loading, pricing }: OverviewSectionPr
                 <TrendingUp className="size-4 text-muted-foreground" />
                 {hourly ? t("overview.trend.hourly") : t("overview.trend.daily")}
               </CardTitle>
-              <Tabs value={metric} onValueChange={(value) => value && setMetric(value as UsageMetric)}>
-                <TabsList className="h-auto flex-wrap">
-                  {USAGE_METRICS.map((item) => (
-                    <TabsTrigger key={item} value={item} className="h-6.5 px-2 text-xs">
-                      {t(`usage_chart.metric_${item}` as never)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
             </div>
           </CardHeader>
           <CardContent className="pt-2">
-            {loading ? (
-              <Skeleton className="h-88 w-full" />
-            ) : (
-              <UsageTimeChart summary={summary} metric={metric} pricing={pricing} />
-            )}
+            {loading ? <Skeleton className="h-88 w-full" /> : <UsageTimeChart summary={summary} />}
           </CardContent>
         </Card>
 
@@ -251,7 +248,7 @@ export function OverviewSummary({ summary, loading, pricing }: OverviewSectionPr
               <ChartColumn className="size-4 text-muted-foreground" />
               {t("overview.dimension.title")}
             </CardTitle>
-            <Tabs value={dimension} onValueChange={(value) => value && setDimension(value as UsageDimension)}>
+            <Tabs value={dimension} onValueChange={(value) => value && onDimensionChange(value as UsageDimension)}>
               <TabsList className="h-auto flex-wrap">
                 {USAGE_DIMENSIONS.map((item) => (
                   <TabsTrigger key={item} value={item} className="h-6.5 px-2 text-xs">
@@ -260,9 +257,18 @@ export function OverviewSummary({ summary, loading, pricing }: OverviewSectionPr
                 ))}
               </TabsList>
             </Tabs>
+            <Tabs value={metric} onValueChange={(value) => value && setMetric(value as UsageMetric)}>
+              <TabsList className="h-auto flex-wrap">
+                {USAGE_METRICS.map((item) => (
+                  <TabsTrigger key={item} value={item} className="h-6.5 px-2 text-xs">
+                    {t(`usage_chart.metric_${item}` as never)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
           </CardHeader>
           <CardContent className="pt-2">
-            {loading ? (
+            {loading || dimensionLoading ? (
               <div className="space-y-3">
                 {["one", "two", "three", "four", "five"].map((row) => (
                   <div key={row} className="space-y-1">
@@ -279,10 +285,7 @@ export function OverviewSummary({ summary, loading, pricing }: OverviewSectionPr
               <DimensionBreakdown
                 stats={{
                   model: summary?.model_stats ?? [],
-                  provider: summary?.provider_stats ?? [],
-                  session: summary?.session_stats ?? [],
-                  auth: summary?.auth_stats ?? [],
-                  key: summary?.api_key_stats ?? [],
+                  ...(dimension === "model" ? {} : { [dimension]: dimensionGroups }),
                 }}
                 dimension={dimension}
                 metric={metric}
@@ -337,8 +340,7 @@ export function OverviewSummary({ summary, loading, pricing }: OverviewSectionPr
 }
 
 /** 未匹配定价的模型：模型表移除后保留唯一的改价入口，成本指标才能被修正。 */
-function UnmatchedPricing({ models, pricing }: { models: OverviewData["model_stats"]; pricing: PricingState }) {
-  const { t } = useI18n();
+function UnmatchedPricing({ models, pricing }: { models: DashboardData["model_stats"]; pricing: PricingState }) {
   const [editing, setEditing] = useState<{
     modelName: string;
     price: ModelPrice | null;

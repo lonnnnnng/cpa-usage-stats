@@ -29,9 +29,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useFormat } from "@/hooks/use-format";
 import type { PricingState } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
 import { cacheHitRatePercent, classifyRequestProtocol, recordLatencyTone, toneTextClass } from "@/lib/metrics";
 import { type RecordCost, recordCost } from "@/lib/pricing";
 import { cn, copyToClipboard, formatDateTimeFull, formatDuration, maskApiKey } from "@/lib/utils";
@@ -116,8 +116,7 @@ function FilterSelect({
 
 /** 单条字段：标签 + 值 + 复制。长值默认单行截断，完整内容交给原生 title。 */
 function CostCell({ cost }: { cost: RecordCost | null }) {
-  const { t } = useI18n();
-  const { formatCost, formatUnitPrice } = useFormat();
+  const { formatCost, formatUnitPrice } = formatters;
   if (!cost) return <span className="text-muted-foreground">-</span>;
 
   const matchLabel =
@@ -161,8 +160,7 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
 }
 
 function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
-  const { t } = useI18n();
-  const { formatNumber, formatCost } = useFormat();
+  const { formatNumber, formatCost } = formatters;
   const hasFailure = Boolean(record.failure_body) || Object.keys(record.response_headers ?? {}).length > 0;
 
   // 字段压成一行行的内联条目；长值截断并悬浮展示，避免每条记录展开后占据整屏
@@ -223,7 +221,7 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
     },
   ];
 
-  // 词元与费用压成一行 KV，与上面的元信息用一条分隔线区分
+  // Token与费用压成一行 KV，与上面的元信息用一条分隔线区分
   const tokenItems: { label: string; value: string; emphasis?: boolean }[] = [
     { label: t("records.detail.token_input"), value: formatNumber(record.input_tokens) },
     { label: t("records.detail.token_output"), value: formatNumber(record.output_tokens) },
@@ -307,7 +305,7 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
     <TableRow className="bg-muted/30 hover:bg-muted/30">
       <TableCell colSpan={7} className="whitespace-normal px-4 py-3">
         <div className="space-y-3">
-          {/* 词元与费用放在最上方，保持一行，便于快速扫读 */}
+          {/* Token与费用放在最上方，保持一行，便于快速扫读 */}
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
             {tokenItems.map((item) => (
               <span key={item.label} className="inline-flex items-baseline gap-1 text-xs">
@@ -362,7 +360,6 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
 
 /** 单行内联字段：标签在前、值在后，长值截断并保留完整内容供悬浮查看。 */
 function CompactItem({ label, value, badge }: { label: string; value: string; badge?: boolean }) {
-  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const text = value || "-";
 
@@ -414,8 +411,7 @@ export function RecordsTab({
   pageSizeOptions,
   pricing,
 }: RecordsTabProps) {
-  const { t } = useI18n();
-  const { formatNumber } = useFormat();
+  const { formatNumber } = formatters;
   const [expandedId, setExpandedId] = useState<number | null>(null);
   // 关键字与会话 ID 本地保留并防抖，避免每敲一个字就发一次查询
   const [keyword, setKeyword] = useState(filters.keyword);
@@ -775,8 +771,7 @@ function RecordRows({
   throughput: string | null;
   onToggle: () => void;
 }) {
-  const { t } = useI18n();
-  const { formatNumber } = useFormat();
+  const { formatNumber } = formatters;
   const protocol = classifyRequestProtocol(record.provider, record.executor_type, record.source);
   const protocolLabel = t(`records.row.protocol_${protocol}`);
   const cacheRate = cacheHitRatePercent(
@@ -956,8 +951,6 @@ function TokenMetric({
 }
 
 function CopyableLine({ parts }: { parts: { text: string; copyValue?: string }[] }) {
-  const { t } = useI18n();
-
   return (
     <div className="group flex min-w-0 items-center gap-1">
       {parts.map((part) => (

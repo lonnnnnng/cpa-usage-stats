@@ -1,6 +1,6 @@
-import { useFormat } from "@/hooks/use-format";
 import type { PricingState } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
 import { groupMetricValue, type UsageDimension, type UsageMetric } from "@/lib/metrics";
 import { costPerToken, groupCostDetails } from "@/lib/pricing";
 import { cn, displayAuthName, formatDuration, maskApiKey } from "@/lib/utils";
@@ -36,12 +36,11 @@ interface DimensionBreakdownProps {
 }
 
 /**
- * 维度分布：横向条形列表，展示当前维度的用量排行与请求/词元/费用明细。
+ * 维度分布：横向条形列表，展示当前维度的用量排行与请求/Token/费用明细。
  * 模型维度的费用按各自单价计算；其它维度没有逐模型数据，用整体混合单价估算。
  */
 export function DimensionBreakdown({ stats, dimension, metric, pricing, className }: DimensionBreakdownProps) {
-  const { t } = useI18n();
-  const { formatNumber, formatTokens, formatCost } = useFormat();
+  const { formatNumber, formatTokens, formatCost } = formatters;
 
   const costRate = costPerToken(pricing.table, stats.model ?? []);
 

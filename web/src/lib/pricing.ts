@@ -133,16 +133,39 @@ function toPrice(cost: RawCost | undefined): ModelPrice | null {
 
 // ---------- Local Custom Pricing ----------
 
+let customStorage: Storage | null = null;
+let customSnapshot: Record<string, ModelPrice> | null = null;
+let customRevision = 0;
+
+// 作者：long。价格版本变化时统一失效，单次界面刷新不再为每个模型反复读取和解析同一份自定义价格。
+export function invalidateCustomPricing(): void {
+  customSnapshot = null;
+  customRevision++;
+}
+
 function getCustomPrices(): Record<string, ModelPrice> {
   try {
+    if (customStorage !== localStorage) {
+      customStorage = localStorage;
+      invalidateCustomPricing();
+    }
+    if (customSnapshot) return customSnapshot;
     const raw = localStorage.getItem(CUSTOM_PRICING_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      customSnapshot = {};
+      return customSnapshot;
+    }
     const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      return parsed as Record<string, ModelPrice>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      customSnapshot = parsed as Record<string, ModelPrice>;
+      return customSnapshot;
     }
   } catch {
-    // Storage unavailable
+    // 作者：long。存储权限被撤回时不能继续复用此前的自定义报价。
+    if (customStorage !== null) {
+      customStorage = null;
+      invalidateCustomPricing();
+    }
   }
   return {};
 }
@@ -150,10 +173,13 @@ function getCustomPrices(): Record<string, ModelPrice> {
 export function setCustomPrice(modelName: string, price: ModelPrice): void {
   const norm = modelName.trim().toLowerCase();
   if (!norm) return;
-  const current = getCustomPrices();
+  // 作者：long。写入前重读持久值，避免另一标签页已保存而 storage 事件尚未到达时覆盖其新增模型。
+  invalidateCustomPricing();
+  const current = { ...getCustomPrices() };
   current[norm] = price;
   try {
     localStorage.setItem(CUSTOM_PRICING_KEY, JSON.stringify(current));
+    invalidateCustomPricing();
   } catch {
     // Storage unavailable
   }
@@ -162,10 +188,13 @@ export function setCustomPrice(modelName: string, price: ModelPrice): void {
 export function removeCustomPrice(modelName: string): void {
   const norm = modelName.trim().toLowerCase();
   if (!norm) return;
-  const current = getCustomPrices();
+  // 作者：long。写入前重读持久值，避免另一标签页已保存而 storage 事件尚未到达时覆盖其新增模型。
+  invalidateCustomPricing();
+  const current = { ...getCustomPrices() };
   delete current[norm];
   try {
     localStorage.setItem(CUSTOM_PRICING_KEY, JSON.stringify(current));
+    invalidateCustomPricing();
   } catch {
     // Storage unavailable
   }
@@ -173,7 +202,7 @@ export function removeCustomPrice(modelName: string): void {
 
 /** 当前浏览器保存的自定义价，key 为小写模型名。 */
 export function listCustomPrices(): Record<string, ModelPrice> {
-  return getCustomPrices();
+  return structuredClone(getCustomPrices());
 }
 
 /**
@@ -187,7 +216,9 @@ export function redundantCustomPriceKeys(table: PricingTable | null): string[] {
 
 /** 批量删除自定义价；不传 keys 时清空全部。返回实际删除条数。 */
 export function removeCustomPrices(keys?: string[]): number {
-  const current = getCustomPrices();
+  // 作者：long。写入前重读持久值，避免另一标签页已保存而 storage 事件尚未到达时覆盖其新增模型。
+  invalidateCustomPricing();
+  const current = { ...getCustomPrices() };
   const targets = keys ?? Object.keys(current);
   let removed = 0;
   for (const key of targets) {
@@ -200,6 +231,7 @@ export function removeCustomPrices(keys?: string[]): number {
   if (removed === 0) return 0;
   try {
     localStorage.setItem(CUSTOM_PRICING_KEY, JSON.stringify(current));
+    invalidateCustomPricing();
   } catch {
     // Storage unavailable
   }
@@ -342,12 +374,32 @@ function pickPrice(
 }
 
 /** Resolves a record/group to an exact, fuzzy, or custom price entry. */
-export function priceFor(
-  table: PricingTable | null,
-  ref: { model?: string; responseModel?: string; alias?: string; provider?: string },
-): PriceMatch | null {
-  const customPrices = getCustomPrices();
+type PriceReference = { model?: string; responseModel?: string; alias?: string; provider?: string };
+type MatchCache = { revision: number; values: Map<string, PriceMatch | null> };
+const matchCaches = new WeakMap<PricingTable, MatchCache>();
+let nullMatchCache: MatchCache = { revision: -1, values: new Map() };
 
+export function priceFor(table: PricingTable | null, ref: PriceReference): PriceMatch | null {
+  const customPrices = getCustomPrices();
+  let cache = table ? matchCaches.get(table) : nullMatchCache;
+  if (!cache || cache.revision !== customRevision) {
+    cache = { revision: customRevision, values: new Map() };
+    if (table) matchCaches.set(table, cache);
+    else nullMatchCache = cache;
+  }
+  const key = JSON.stringify([ref.model, ref.responseModel, ref.alias, ref.provider]);
+  if (cache.values.has(key)) return cache.values.get(key) ?? null;
+  const match = resolvePrice(table, ref, customPrices);
+  if (cache.values.size >= 512) cache.values.clear();
+  cache.values.set(key, match);
+  return match;
+}
+
+function resolvePrice(
+  table: PricingTable | null,
+  ref: PriceReference,
+  customPrices: Record<string, ModelPrice>,
+): PriceMatch | null {
   // 1. Check custom price overrides first
   for (const raw of [ref.responseModel, ref.model, ref.alias]) {
     const value = (raw ?? "").trim().toLowerCase();
@@ -455,7 +507,7 @@ function nameTokens(value: string): string[] {
   return normalized ? normalized.split("-") : [];
 }
 
-/** 词元重合度 + 共同前缀长度，额外后缀（推理强度、日期等）不会拉低太多分。 */
+/** Token重合度 + 共同前缀长度，额外后缀（推理强度、日期等）不会拉低太多分。 */
 function nameSimilarity(a: string[], b: string[]): number {
   const left = new Set(a);
   const right = new Set(b);
@@ -607,7 +659,21 @@ type GroupCostResult = {
   breakdown: CostBreakdown;
 };
 
+const groupCosts = new WeakMap<
+  GroupStat,
+  { table: PricingTable | null; revision: number; result: GroupCostResult | null }
+>();
+
 export function groupCostDetails(table: PricingTable | null, group: GroupStat): GroupCostResult | null {
+  getCustomPrices();
+  const cached = groupCosts.get(group);
+  if (cached?.table === table && cached.revision === customRevision) return cached.result;
+  const result = calculateGroupCost(table, group);
+  groupCosts.set(group, { table, revision: customRevision, result });
+  return result;
+}
+
+function calculateGroupCost(table: PricingTable | null, group: GroupStat): GroupCostResult | null {
   const provider = group.secondary ?? "";
   const match = priceFor(table, { model: group.name, provider });
   if (!match) return null;

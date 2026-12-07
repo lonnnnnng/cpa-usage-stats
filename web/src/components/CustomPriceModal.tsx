@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useI18n } from "@/i18n/context";
+import { t } from "@/lib/messages";
 import { type ModelPrice, type PriceSuggestion, removeCustomPrice, setCustomPrice } from "@/lib/pricing";
 
 interface CustomPriceModalProps {
@@ -67,7 +67,6 @@ export function CustomPriceModal({
   onClose,
   onSaved,
 }: CustomPriceModalProps) {
-  const { t } = useI18n();
   const [input, setInput] = useState("");
   const [output, setOutput] = useState("");
   const [cacheRead, setCacheRead] = useState("");

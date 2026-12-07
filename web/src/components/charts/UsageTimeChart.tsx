@@ -1,122 +1,31 @@
 import { useMemo } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, ComposedChart, Line, XAxis, YAxis } from "recharts";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { useFormat } from "@/hooks/use-format";
-import type { PricingState } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
-import type { UsageMetric } from "@/lib/metrics";
-import { costPerToken } from "@/lib/pricing";
-import { cn, formatBucket, formatDuration } from "@/lib/utils";
-import type { OverviewData } from "@/types";
-
-type SeriesKey = "success" | "failed" | "input" | "output" | "cost" | "speed" | "avg" | "p95";
-
-const SERIES: Record<
-  SeriesKey,
-  { labelKey?: string; label?: string; color: string; stack?: string; rounded?: boolean }
-> = {
-  success: {
-    labelKey: "overview.trend.requests_ok",
-    color: "var(--chart-1)",
-    stack: "requests",
-  },
-  failed: {
-    labelKey: "overview.trend.failed_requests",
-    color: "var(--destructive)",
-    stack: "requests",
-    rounded: true,
-  },
-  input: { labelKey: "overview.trend.input_label", color: "var(--chart-1)", stack: "tokens" },
-  output: {
-    labelKey: "overview.trend.output_label",
-    color: "var(--chart-2)",
-    stack: "tokens",
-    rounded: true,
-  },
-  cost: { labelKey: "usage_chart.metric_cost", color: "var(--chart-1)", rounded: true },
-  speed: { labelKey: "usage_chart.metric_speed", color: "var(--chart-2)", rounded: true },
-  avg: { labelKey: "overview.trend.avg_latency", color: "var(--chart-1)", rounded: true },
-  p95: { label: "P95", color: "var(--chart-4)", rounded: true },
-};
-
-/** 每个指标对应的序列；请求与词元按成功/失败、输入/输出堆叠。 */
-const METRIC_SERIES: Record<UsageMetric, SeriesKey[]> = {
-  tokens: ["input", "output"],
-  requests: ["success", "failed"],
-  cost: ["cost"],
-  speed: ["speed"],
-  latency: ["avg", "p95"],
-};
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
+import { cn, formatBucket } from "@/lib/utils";
+import type { DashboardData } from "@/types";
 
 interface UsageTimeChartProps {
-  summary: OverviewData | null;
-  metric: UsageMetric;
-  pricing: PricingState;
+  summary: DashboardData | null;
   className?: string;
 }
 
-/**
- * 用量走势：横轴为时间桶，指标页签决定纵轴量纲。
- * 请求与词元用堆叠柱保留成功/失败、输入/输出的构成。
- */
-export function UsageTimeChart({ summary, metric, pricing, className }: UsageTimeChartProps) {
-  const { t } = useI18n();
-  const { formatNumber, formatTokens, formatCost } = useFormat();
-
+// 作者：long。Token 和请求量级不同，分别绑定左右轴并同时显示，避免请求曲线被Token 刻度压扁。
+export function UsageTimeChart({ summary, className }: UsageTimeChartProps) {
+  const { formatNumber, formatTokens } = formatters;
   const hourly = summary?.bucket === "hour";
-  const costRate = useMemo(
-    () => (pricing.table ? costPerToken(pricing.table, summary?.model_stats ?? []) : null),
-    [pricing.table, summary?.model_stats],
-  );
-
-  const data = useMemo(
-    () =>
-      (summary?.trend ?? []).map((point) => {
-        const speed =
-          point.requests > 0 && point.output_tokens > 0 && point.avg_latency_ms > 0
-            ? (point.output_tokens / point.requests / point.avg_latency_ms) * 1000
-            : 0;
-        return {
-          bucket: point.bucket,
-          success: Math.max(0, point.requests - point.failed),
-          failed: point.failed,
-          input: point.input_tokens,
-          output: point.output_tokens,
-          cost: costRate === null ? 0 : point.tokens * costRate,
-          speed,
-          avg: point.avg_latency_ms,
-          p95: point.p95_latency_ms,
-          totalTokens: point.tokens,
-          requests: point.requests,
-        };
-      }),
-    [costRate, summary?.trend],
-  );
-
-  const activeKeys = METRIC_SERIES[metric];
-  const labels = useMemo(
-    () =>
-      Object.fromEntries(
-        activeKeys.map((key) => [key, SERIES[key].label ? SERIES[key].label : t(SERIES[key].labelKey as never)]),
-      ) as Record<SeriesKey, string>,
-    [activeKeys, t],
-  );
-
+  const data = summary?.trend ?? [];
+  const tokenLabel = t("overview.trend.tokens_axis");
+  const requestLabel = t("overview.trend.requests_axis");
   const config = useMemo(
     () =>
-      Object.fromEntries(
-        activeKeys.map((key) => [key, { label: labels[key], color: SERIES[key].color }]),
-      ) satisfies ChartConfig,
-    [activeKeys, labels],
+      ({
+        tokens: { label: tokenLabel, color: "var(--chart-1)" },
+        requests: { label: requestLabel, color: "var(--chart-2)" },
+      }) satisfies ChartConfig,
+    [tokenLabel, requestLabel],
   );
-
-  if (metric === "cost" && costRate === null) {
-    return (
-      <div className={cn("flex h-88 w-full items-center justify-center text-xs text-muted-foreground", className)}>
-        {pricing.table ? t("overview.kpi.no_cost_data") : t("usage_chart.cost_unavailable")}
-      </div>
-    );
-  }
 
   if (data.length === 0) {
     return (
@@ -126,26 +35,14 @@ export function UsageTimeChart({ summary, metric, pricing, className }: UsageTim
     );
   }
 
-  const formatValue = (value: number) => {
-    if (metric === "tokens") return formatTokens(value);
-    if (metric === "requests") return formatNumber(value);
-    if (metric === "cost") return formatCost(value);
-    if (metric === "latency") return formatDuration(value);
-    return t("usage_chart.tps", { value: value.toFixed(1) });
-  };
-
-  const formatTick = (value: number) => {
-    if (metric === "tokens") return formatTokens(value);
-    if (metric === "requests") return formatNumber(value);
-    if (metric === "cost") return formatCost(value);
-    if (metric === "latency") return formatDuration(value);
-    return t("usage_chart.tps_short", { value: Math.round(value) });
-  };
-
   return (
     <div className={cn("flex h-88 w-full flex-col gap-1", className)}>
-      <ChartContainer config={config} className="aspect-auto h-80 w-full shrink-0">
-        <BarChart data={data} margin={{ left: 4, right: 4, top: 8, bottom: 0 }}>
+      <div className="flex justify-between px-2 text-xs text-muted-foreground">
+        <span>{tokenLabel}</span>
+        <span>{requestLabel}</span>
+      </div>
+      <ChartContainer config={config} className="min-h-0 w-full flex-1">
+        <ComposedChart data={data} margin={{ left: 0, right: 0, top: 8, bottom: 0 }} accessibilityLayer>
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis
             dataKey="bucket"
@@ -155,57 +52,74 @@ export function UsageTimeChart({ summary, metric, pricing, className }: UsageTim
             minTickGap={24}
             tickFormatter={(value: string) => formatBucket(value, hourly)}
           />
-          <YAxis tickLine={false} axisLine={false} tickMargin={6} width={56} tickFormatter={formatTick} />
+          <YAxis
+            yAxisId="tokens"
+            domain={[0, "auto"]}
+            tickLine={false}
+            axisLine={false}
+            tickMargin={6}
+            width={48}
+            tickFormatter={formatTokens}
+          />
+          <YAxis
+            yAxisId="requests"
+            orientation="right"
+            domain={[0, "auto"]}
+            allowDecimals={false}
+            tickLine={false}
+            axisLine={false}
+            tickMargin={6}
+            width={42}
+            tickFormatter={formatNumber}
+          />
           <ChartTooltip
+            shared
             content={
               <ChartTooltipContent
-                labelFormatter={(_, payload) => {
-                  const point = payload?.[0]?.payload;
-                  if (!point) return "";
-                  return (
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        {formatBucket(String(point.bucket), hourly)}
-                        <span className="font-normal text-muted-foreground">
-                          {t("overview.trend.total_tokens", { value: formatTokens(Number(point.totalTokens) || 0) })}
-                        </span>
-                      </div>
-                      <div className="font-normal text-muted-foreground">
-                        {t("overview.trend.requests_total", { value: formatNumber(Number(point.requests) || 0) })}
-                      </div>
-                    </div>
-                  );
-                }}
+                labelFormatter={(_, payload) => formatBucket(String(payload?.[0]?.payload?.bucket ?? ""), hourly)}
                 formatter={(value, name) => (
                   <div className="flex w-full items-center justify-between gap-3">
-                    <span className="text-muted-foreground">{labels[name as SeriesKey] ?? name}</span>
-                    <span className="font-mono font-medium tabular-nums">{formatValue(Number(value))}</span>
+                    <span className="text-muted-foreground">{name === "tokens" ? tokenLabel : requestLabel}</span>
+                    <span className="font-mono font-medium tabular-nums">
+                      {name === "tokens" ? formatTokens(Number(value)) : formatNumber(Number(value))}
+                    </span>
                   </div>
                 )}
               />
             }
           />
-          {activeKeys.map((key) => (
-            <Bar
-              key={key}
-              dataKey={key}
-              stackId={SERIES[key].stack}
-              fill={SERIES[key].color}
-              radius={SERIES[key].rounded ? [3, 3, 0, 0] : undefined}
-              maxBarSize={32}
-            />
-          ))}
-        </BarChart>
+          <Bar
+            dataKey="tokens"
+            yAxisId="tokens"
+            fill="var(--color-tokens)"
+            radius={[3, 3, 0, 0]}
+            maxBarSize={32}
+            isAnimationActive={false}
+          />
+          <Line
+            dataKey="requests"
+            yAxisId="requests"
+            type="linear"
+            stroke="var(--color-requests)"
+            strokeWidth={2}
+            dot={{ r: 2, fill: "var(--color-requests)" }}
+            activeDot={{ r: 4 }}
+            isAnimationActive={false}
+          />
+        </ComposedChart>
       </ChartContainer>
-
-      {/* 单序列也保留图例行，保证切换指标时图表高度不变化 */}
-      <div className="flex h-6 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 overflow-hidden text-xs text-muted-foreground">
-        {activeKeys.map((key) => (
-          <span key={key} className="inline-flex items-center gap-1.5">
-            <span className="size-2 shrink-0 rounded-xs" style={{ background: SERIES[key].color }} />
-            {labels[key]}
+      {/* 作者：long。图例同时标明形状和坐标轴，不只依赖颜色辨认两类单位。 */}
+      <div className="flex h-6 shrink-0 items-center justify-center gap-4 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-3 w-2 rounded-xs bg-chart-1" />
+          {t("overview.trend.tokens_legend")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="relative w-4 border-t-2 border-chart-2">
+            <span className="absolute -top-1 left-1.5 size-1.5 rounded-full bg-chart-2" />
           </span>
-        ))}
+          {t("overview.trend.requests_legend")}
+        </span>
       </div>
     </div>
   );

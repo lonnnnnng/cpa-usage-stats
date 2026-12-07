@@ -37,6 +37,28 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 	}
 	switch strings.TrimPrefix(req.Path, APIBasePath) {
 	case "/summary":
+		// 作者：long。新投影共用实例内快照，旧 overview 和完整接口保留即时查询及原响应契约。
+		if req.Query.Get("view") == "dashboard" {
+			value, err := store.GetDashboard(filter, hourly, req.Query.Get("refresh") == "true")
+			if err != nil {
+				return jsonError(http.StatusInternalServerError, "query_summary_failed", err.Error())
+			}
+			value.DroppedRecords = stats.DroppedRecords
+			return jsonOK(value)
+		}
+		if req.Query.Get("view") == "dimension" {
+			dimension := req.Query.Get("dimension")
+			switch dimension {
+			case "model", "provider", "key", "auth", "session":
+			default:
+				return jsonError(http.StatusBadRequest, "invalid_dimension", "dimension must be model, provider, key, auth, or session")
+			}
+			value, err := store.GetDimension(filter, hourly, dimension, req.Query.Get("refresh") == "true")
+			if err != nil {
+				return jsonError(http.StatusInternalServerError, "query_summary_failed", err.Error())
+			}
+			return jsonOK(value)
+		}
 		// 作者：long。只在显式选择概览时裁剪关联明细，省略 view 的旧客户端仍收到完整统计。
 		overview := len(req.Query["view"]) > 0 && req.Query["view"][0] == "overview"
 		var summary *model.SummaryResponse
@@ -60,24 +82,6 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 			return jsonError(http.StatusInternalServerError, "query_records_failed", err.Error())
 		}
 		return jsonOK(records)
-	case "/lifecycle":
-		switch filter.Outcome {
-		case "", "succeeded", "failed", "rejected", "canceled":
-		default:
-			return jsonError(http.StatusBadRequest, "invalid_outcome", "outcome must be succeeded, failed, rejected, or canceled")
-		}
-		if req.Query.Get("view") == "events" {
-			lifecycle, err := store.GetLifecycleView(filter)
-			if err != nil {
-				return jsonError(http.StatusInternalServerError, "query_lifecycle_failed", err.Error())
-			}
-			return jsonOK(lifecycle)
-		}
-		lifecycle, err := store.GetLifecycle(filter)
-		if err != nil {
-			return jsonError(http.StatusInternalServerError, "query_lifecycle_failed", err.Error())
-		}
-		return jsonOK(lifecycle)
 	case "/options":
 		options, err := store.GetOptions()
 		if err != nil {
@@ -113,7 +117,7 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 		if err != nil {
 			return jsonError(http.StatusBadRequest, "invalid_cleanup_range", err.Error())
 		}
-		deleted, deletedLifecycle, err := store.DeleteRangeWithCounts(start, end)
+		deleted, err := store.DeleteRange(start, end)
 		if err != nil {
 			return jsonError(http.StatusInternalServerError, "clear_failed", err.Error())
 		}
@@ -124,7 +128,7 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 		if err != nil {
 			return jsonError(http.StatusInternalServerError, "query_storage_failed", err.Error())
 		}
-		return jsonOK(model.StorageCleanupResponse{DeletedRecords: deleted, DeletedLifecycleRecords: deletedLifecycle, Stats: stats})
+		return jsonOK(model.StorageCleanupResponse{DeletedRecords: deleted, Stats: stats})
 	default:
 		return jsonError(http.StatusNotFound, "not_found", "unknown endpoint")
 	}
@@ -181,8 +185,6 @@ func parseFilterAt(q map[string][]string, now time.Time) (model.UsageFilter, boo
 	}
 
 	filter := model.UsageFilter{
-		RequestID: get("request_id"),
-		Outcome:   get("outcome"),
 		Model:     get("model"),
 		Provider:  get("provider"),
 		APIKey:    get("api_key"),

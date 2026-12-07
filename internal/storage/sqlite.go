@@ -17,21 +17,17 @@ import (
 )
 
 const (
-	timeLayout = timezone.TimeLayout
 	// schemaVersion is the table layout this build writes. Adding a column or
 	// an index does NOT require a bump: ensureSchema applies those additively on
 	// every open. Bump it only for a change ALTER TABLE cannot express (column
 	// type or meaning, dropping a column). A database reporting a higher version
 	// than this constant was written by a newer plugin and is refused rather
 	// than silently rebuilt.
-	schemaVersion = 1
+	schemaVersion = 2
 	// Upstream error pages can be large HTML documents; keep enough to debug.
 	maxFailureBody = 4 << 10
 	// Response headers for failed requests; filtered and capped to avoid database bloat.
 	maxFailureHeaders = 2 << 10
-	// Lifecycle metadata is an extension bag supplied by the host; cap it so a
-	// malformed callback cannot grow the database without bound.
-	maxLifecycleMetadata = 8 << 10
 	// Extracted error type strings are short identifiers (rate_limit_error).
 	maxErrorType = 64
 )
@@ -165,9 +161,11 @@ func serializeFailureHeaders(failed bool, headers http.Header) string {
 
 // Storage handles SQLite persistent storage.
 type Storage struct {
-	db     *sql.DB
-	dbPath string
-	mu     sync.RWMutex
+	db         *sql.DB
+	dbPath     string
+	mu         sync.RWMutex
+	cacheOnce  sync.Once
+	cacheState *overviewCache
 }
 
 // New creates and initializes a SQLite storage instance.
@@ -196,6 +194,8 @@ func New(dbPath string) (*Storage, error) {
 
 // Close closes the underlying database.
 func (s *Storage) Close() error {
+	// 作者：long。先取消并等待后台构建，再关闭数据库，避免旧实例的刷新越过换库边界。
+	s.overviewCache().close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
@@ -284,9 +284,8 @@ var tableIndexes = []string{
 }
 
 // ensureSchema brings the database up to the layout this build expects. It is
-// idempotent and additive: a fresh database is created from tableColumns, and a
-// pre-existing one has only the columns and indexes it is missing added, so
-// accumulated statistics survive plugin upgrades.
+// additive for usage records. Retired tables are removed by explicit versioned
+// migrations; accumulated usage statistics survive plugin upgrades.
 func (s *Storage) ensureSchema() error {
 	var version int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
@@ -323,35 +322,15 @@ func (s *Storage) ensureSchema() error {
 			return fmt.Errorf("create index: %w", err)
 		}
 	}
-	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS request_lifecycle (
-		request_id TEXT PRIMARY KEY,
-		trace_id TEXT,
-		source_format TEXT,
-		model TEXT,
-		requested_model TEXT,
-		stream INTEGER NOT NULL DEFAULT 0,
-		outcome TEXT NOT NULL,
-		status_code INTEGER NOT NULL DEFAULT 0,
-		error TEXT,
-		started_at DATETIME,
-		completed_at DATETIME,
-		metadata TEXT,
-		received_at DATETIME NOT NULL
-	)`); err != nil {
-		return fmt.Errorf("create lifecycle table: %w", err)
-	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_lifecycle_trace ON request_lifecycle(trace_id, completed_at)`); err != nil {
-		return fmt.Errorf("create lifecycle trace index: %w", err)
-	}
 
-	// 作者：long。终态列表按接收时间排序，范围统计按完成时间筛选，分别建索引避免每次扫描并排序全表。
-	for _, index := range []string{
-		`CREATE INDEX IF NOT EXISTS idx_lifecycle_event_time ON request_lifecycle(COALESCE(NULLIF(completed_at, ''), received_at))`,
-		`CREATE INDEX IF NOT EXISTS idx_lifecycle_completed ON request_lifecycle(completed_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_lifecycle_received ON request_lifecycle(received_at DESC)`,
-	} {
-		if _, err := s.db.Exec(index); err != nil {
-			return fmt.Errorf("create lifecycle time index: %w", err)
+	if version < 2 {
+		// 作者：long。终态功能退役后只删除其独立表，SQLite 会一并移除从属索引；用量记录及其索引完整保留。
+		if _, err := s.db.Exec("DROP TABLE IF EXISTS request_lifecycle"); err != nil {
+			return fmt.Errorf("drop retired table: %w", err)
+		}
+		// 作者：long。版本未推进时始终重试回收，包括没有版本号的旧库，避免上次已删表但压缩失败后永久留下空闲页。
+		if err := s.Vacuum(); err != nil {
+			return fmt.Errorf("reclaim retired table space: %w", err)
 		}
 	}
 
@@ -422,6 +401,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 	}
 	defer stmt.Close()
 
+	var inserted int64
 	for _, r := range records {
 		reqAt := r.RequestedAt
 		if reqAt.IsZero() {
@@ -438,7 +418,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			errorType = extractErrorType(failureBody)
 		}
 
-		_, err := stmt.Exec(
+		result, err := stmt.Exec(
 			r.RequestID,
 			r.TraceID,
 			r.SelectionID,
@@ -499,173 +479,20 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 		if err != nil {
 			return fmt.Errorf("exec insert: %w", err)
 		}
-	}
-
-	return tx.Commit()
-}
-
-// StoreLifecycle persists the terminal state separately from usage rows. A
-// lifecycle event may arrive before usage.handle, so keeping it in its own
-// table avoids manufacturing a zero-token usage record or losing the event.
-func (s *Storage) StoreLifecycle(event model.RequestCompletion) error {
-	if strings.TrimSpace(event.RequestID) == "" {
-		return fmt.Errorf("request lifecycle event has no request_id")
-	}
-	metadata := ""
-	if len(event.Metadata) > 0 {
-		b, err := json.Marshal(event.Metadata)
+		count, err := result.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("marshal lifecycle metadata: %w", err)
+			return err
 		}
-		if len(b) <= maxLifecycleMetadata {
-			metadata = string(b)
-		}
+		inserted += count
 	}
-	startedAt, completedAt := "", ""
-	// 作者：long。错误文本仅保留诊断所需长度，避免终态事件绕过用量失败正文的容量限制。
-	if len(event.Error) > maxFailureBody {
-		event.Error = strings.ToValidUTF8(event.Error[:maxFailureBody], "")
+	if err := tx.Commit(); err != nil {
+		return err
 	}
-	if !event.StartedAt.IsZero() {
-		startedAt = timezone.FormatStorage(event.StartedAt)
+	// 作者：long。只有真正提交的新用量才标脏；重放被去重的批次不能触发无用全量刷新。
+	if inserted > 0 {
+		s.overviewCache().changed(false)
 	}
-	if !event.CompletedAt.IsZero() {
-		completedAt = timezone.FormatStorage(event.CompletedAt)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO request_lifecycle
-		(request_id, trace_id, source_format, model, requested_model, stream, outcome,
-		 status_code, error, started_at, completed_at, metadata, received_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(request_id) DO UPDATE SET
-		 trace_id=excluded.trace_id, source_format=excluded.source_format,
-		 model=excluded.model, requested_model=excluded.requested_model,
-		 stream=excluded.stream, outcome=excluded.outcome,
-		 status_code=excluded.status_code, error=excluded.error,
-		 started_at=excluded.started_at, completed_at=excluded.completed_at,
-		 metadata=excluded.metadata, received_at=excluded.received_at`,
-		event.RequestID, event.TraceID, event.SourceFormat, event.Model,
-		event.RequestedModel, event.Stream, event.Outcome, event.StatusCode,
-		event.Error, startedAt, completedAt, metadata, timezone.FormatStorage(time.Now()))
-	return err
-}
-
-func lifecycleWhere(filter model.UsageFilter) (string, []interface{}) {
-	var clauses []string
-	var args []interface{}
-	if filter.StartTime != nil {
-		clauses = append(clauses, lifecycleTimeSQL+" >= ?")
-		args = append(args, timezone.FormatStorage(*filter.StartTime))
-	}
-	if filter.EndTime != nil {
-		clauses = append(clauses, lifecycleTimeSQL+" < ?")
-		args = append(args, timezone.FormatStorage(*filter.EndTime))
-	}
-	if filter.Trace != "" {
-		clauses = append(clauses, "trace_id = ?")
-		args = append(args, filter.Trace)
-	}
-	for _, field := range []struct{ column, value string }{{"request_id", filter.RequestID}, {"outcome", filter.Outcome}, {"model", filter.Model}} {
-		if field.value != "" {
-			clauses = append(clauses, field.column+" = ?")
-			args = append(args, field.value)
-		}
-	}
-	where := ""
-	if len(clauses) > 0 {
-		where = "WHERE " + strings.Join(clauses, " AND ")
-	}
-	return where, args
-}
-
-func (s *Storage) GetLifecycleSummaryLocked(filter model.UsageFilter) (model.LifecycleSummary, error) {
-	where, args := lifecycleWhere(filter)
-	var summary model.LifecycleSummary
-	var succeeded, failed, rejected, canceled int64
-	err := s.db.QueryRow(`SELECT COUNT(*),
-		COALESCE(SUM(outcome = 'succeeded'), 0),
-		COALESCE(SUM(outcome = 'failed'), 0),
-		COALESCE(SUM(outcome = 'rejected'), 0),
-		COALESCE(SUM(outcome = 'canceled'), 0)
-		FROM request_lifecycle `+where, args...).Scan(&summary.Total, &succeeded, &failed, &rejected, &canceled)
-	if err != nil {
-		return summary, fmt.Errorf("query lifecycle summary: %w", err)
-	}
-	summary.Succeeded, summary.Failed, summary.Rejected, summary.Canceled = succeeded, failed, rejected, canceled
-	return summary, nil
-}
-
-// GetLifecycle returns terminal events for management clients.
-func (s *Storage) GetLifecycle(filter model.UsageFilter) (*model.LifecycleListResponse, error) {
-	return s.getLifecycle(filter, true)
-}
-
-// 作者：long。精简终态视图不读取Metadata；老管理客户端仍可使用原始接口。
-func (s *Storage) getLifecycle(filter model.UsageFilter, includeMetadata bool) (*model.LifecycleListResponse, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	where, args := lifecycleWhere(filter)
-	var total int64
-	if err := s.db.QueryRow("SELECT COUNT(*) FROM request_lifecycle "+where, args...).Scan(&total); err != nil {
-		return nil, fmt.Errorf("count lifecycle events: %w", err)
-	}
-	page, pageSize := max(filter.Page, 1), filter.PageSize
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	pageSize = min(pageSize, 100)
-	// 作者：long。先用总数判断空页，避免无效列表扫描，也避免极大页码乘法溢出。
-	if total == 0 || int64(page-1) > (total-1)/int64(pageSize) {
-		return &model.LifecycleListResponse{Total: total, Page: page, PageSize: pageSize, Items: []model.LifecycleEvent{}}, nil
-	}
-	metadataColumn := "''"
-	if includeMetadata {
-		metadataColumn = "COALESCE(metadata, '')"
-	}
-	rows, err := s.db.Query(`SELECT request_id, COALESCE(trace_id, ''), COALESCE(source_format, ''),
-		COALESCE(model, ''), COALESCE(requested_model, ''), stream, outcome, status_code,
-		COALESCE(error, ''), COALESCE(started_at, ''), COALESCE(completed_at, ''),
-		`+metadataColumn+`, received_at FROM request_lifecycle `+where+
-		` ORDER BY received_at DESC, request_id DESC LIMIT ? OFFSET ?`, append(args, pageSize, (page-1)*pageSize)...)
-	if err != nil {
-		return nil, fmt.Errorf("query lifecycle events: %w", err)
-	}
-	defer rows.Close()
-	items := make([]model.LifecycleEvent, 0, pageSize)
-	for rows.Next() {
-		var e model.LifecycleEvent
-		var started, completed, received, metadata string
-		if err := rows.Scan(&e.RequestID, &e.TraceID, &e.SourceFormat, &e.Model,
-			&e.RequestedModel, &e.Stream, &e.Outcome, &e.StatusCode, &e.Error,
-			&started, &completed, &metadata, &received); err != nil {
-			return nil, err
-		}
-		e.StartedAt = parseStorageTime(started)
-		e.CompletedAt = parseStorageTime(completed)
-		e.ReceivedAt = parseStorageTime(received)
-		if metadata != "" {
-			_ = json.Unmarshal([]byte(metadata), &e.Metadata)
-		}
-		items = append(items, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return &model.LifecycleListResponse{Total: total, Page: page, PageSize: pageSize, Items: items}, nil
-}
-
-func parseStorageTime(value string) time.Time {
-	if value == "" {
-		return time.Time{}
-	}
-	// 作者：long。SQLite的DATETIME列可能经驱动转成RFC3339，兼容它与原UTC无时区格式，避免终态时间变为零值。
-	for _, layout := range []string{time.RFC3339Nano, timeLayout, "2006-01-02 15:04:05"} {
-		if parsed, err := time.Parse(layout, value); err == nil {
-			return parsed.UTC()
-		}
-	}
-	return time.Time{}
+	return nil
 }
 
 func buildWhere(filter model.UsageFilter) (string, []interface{}) {
@@ -951,14 +778,13 @@ func (s *Storage) Stats(retentionDays int) (*model.StorageStats, error) {
 		return nil, fmt.Errorf("read page_size: %w", err)
 	}
 
-	var recordCount, lifecycleRecordCount int64
+	var recordCount int64
 	var oldest, newest sql.NullString
 	if err := s.db.QueryRow(
 		// 作者：long。独立标量子查询让 COUNT 使用计数路径，最早/最晚时间各取索引端点。
 		`SELECT (SELECT COUNT(*) FROM usage_records),
-		 (SELECT MIN(requested_at) FROM usage_records), (SELECT MAX(requested_at) FROM usage_records),
-		 (SELECT COUNT(*) FROM request_lifecycle)`,
-	).Scan(&recordCount, &oldest, &newest, &lifecycleRecordCount); err != nil {
+		 (SELECT MIN(requested_at) FROM usage_records), (SELECT MAX(requested_at) FROM usage_records)`,
+	).Scan(&recordCount, &oldest, &newest); err != nil {
 		return nil, fmt.Errorf("query storage totals: %w", err)
 	}
 
@@ -967,17 +793,16 @@ func (s *Storage) Stats(retentionDays int) (*model.StorageStats, error) {
 	shmSize := fileSize(s.dbPath + "-shm")
 
 	return &model.StorageStats{
-		DBPath:               s.dbPath,
-		DBSizeBytes:          dbSize,
-		WALSizeBytes:         walSize,
-		SHMSizeBytes:         shmSize,
-		TotalSizeBytes:       dbSize + walSize + shmSize,
-		RecordCount:          recordCount,
-		LifecycleRecordCount: lifecycleRecordCount,
-		OldestRecordAt:       oldest.String,
-		NewestRecordAt:       newest.String,
-		ReclaimableBytes:     freePages * pageSize,
-		RetentionDays:        retentionDays,
+		DBPath:           s.dbPath,
+		DBSizeBytes:      dbSize,
+		WALSizeBytes:     walSize,
+		SHMSizeBytes:     shmSize,
+		TotalSizeBytes:   dbSize + walSize + shmSize,
+		RecordCount:      recordCount,
+		OldestRecordAt:   oldest.String,
+		NewestRecordAt:   newest.String,
+		ReclaimableBytes: freePages * pageSize,
+		RetentionDays:    retentionDays,
 	}, nil
 }
 
@@ -987,14 +812,26 @@ func (s *Storage) Vacuum() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	if err := s.truncateWAL(); err != nil {
 		return fmt.Errorf("checkpoint before vacuum: %w", err)
 	}
 	if _, err := s.db.Exec("VACUUM"); err != nil {
 		return fmt.Errorf("vacuum: %w", err)
 	}
-	if _, err := s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	if err := s.truncateWAL(); err != nil {
 		return fmt.Errorf("checkpoint after vacuum: %w", err)
+	}
+	return nil
+}
+
+func (s *Storage) truncateWAL() error {
+	var busy, pages, checkpointed int
+	if err := s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &pages, &checkpointed); err != nil {
+		return err
+	}
+	// 作者：long。SQLite 会把其他读者阻塞的截断作为结果行返回，不能只看 SQL 执行错误就宣告回收成功。
+	if busy != 0 {
+		return fmt.Errorf("WAL checkpoint busy: %d/%d pages checkpointed", checkpointed, pages)
 	}
 	return nil
 }
@@ -1007,57 +844,52 @@ func fileSize(path string) int64 {
 	return info.Size()
 }
 
-// CleanRetention applies the configured retention window to both usage and terminal events.
+// CleanRetention applies the configured retention window to usage records.
 func (s *Storage) CleanRetention(retentionDays int) (int64, error) {
 	if retentionDays <= 0 {
 		return 0, nil
 	}
 	cutoff := time.Now().In(timezone.BusinessLocation).AddDate(0, 0, -retentionDays)
-	usage, lifecycle, err := s.DeleteRangeWithCounts(nil, &cutoff)
-	return usage + lifecycle, err
+	return s.DeleteRange(nil, &cutoff)
 }
 
-// DeleteRange retains the usage-only count contract for existing internal callers. 作者：long。
+// DeleteRange 按北京时间换算后的半开区间清理用量，双空边界表示全部记录。作者：long。
 func (s *Storage) DeleteRange(start, end *time.Time) (int64, error) {
-	usage, _, err := s.DeleteRangeWithCounts(start, end)
-	return usage, err
-}
-
-// 作者：long。两类记录各按自身事件时间在同一事务删除；缺完成时间的终态按接收时间清理，防止永久残留。
-func (s *Storage) DeleteRangeWithCounts(start, end *time.Time) (int64, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clauses, args := []string{}, []any{}
+	if start != nil {
+		clauses = append(clauses, "requested_at >= ?")
+		args = append(args, timezone.FormatStorage(*start))
+	}
+	if end != nil {
+		clauses = append(clauses, "requested_at < ?")
+		args = append(args, timezone.FormatStorage(*end))
+	}
+	query := "DELETE FROM usage_records"
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	// 作者：long。显式事务保留失败时的原子性，触发器以 FAIL 中止语句也不能留下半次删除或过期缓存。
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	defer tx.Rollback()
-	counts := [2]int64{}
-	for i, spec := range []struct{ table, column string }{{"usage_records", "requested_at"}, {"request_lifecycle", lifecycleTimeSQL}} {
-		clauses, args := []string{}, []any{}
-		if start != nil {
-			clauses = append(clauses, spec.column+" >= ?")
-			args = append(args, timezone.FormatStorage(*start))
-		}
-		if end != nil {
-			clauses = append(clauses, spec.column+" < ?")
-			args = append(args, timezone.FormatStorage(*end))
-		}
-		query := "DELETE FROM " + spec.table
-		if len(clauses) > 0 {
-			query += " WHERE " + strings.Join(clauses, " AND ")
-		}
-		result, err := tx.Exec(query, args...)
-		if err != nil {
-			return 0, 0, fmt.Errorf("delete %s: %w", spec.table, err)
-		}
-		counts[i], err = result.RowsAffected()
-		if err != nil {
-			return 0, 0, err
-		}
+	result, err := tx.Exec(query, args...)
+	if err != nil {
+		return 0, fmt.Errorf("delete usage records: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	return counts[0], counts[1], nil
+	// 作者：long。删除提交后立即失效，即使后续 VACUUM 失败，也不能继续显示已删除记录。
+	if count > 0 {
+		s.overviewCache().changed(true)
+	}
+	return count, nil
 }

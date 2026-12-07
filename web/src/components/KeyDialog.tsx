@@ -11,8 +11,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useI18n } from "@/i18n/context";
 import type { KeySource } from "@/lib/auth";
+import { t } from "@/lib/messages";
 
 interface KeyDialogProps {
   open: boolean;
@@ -27,7 +27,6 @@ interface KeyDialogProps {
 
 /** 管理密钥入口：输入 / 覆盖 / 清除本地保存的密钥。 */
 export function KeyDialog({ open, onOpenChange, hasKey, source, error, onSave, onClear }: KeyDialogProps) {
-  const { t } = useI18n();
   const [value, setValue] = useState("");
   const [revealed, setRevealed] = useState(false);
 

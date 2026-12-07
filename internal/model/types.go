@@ -184,8 +184,6 @@ type ResourceRoute struct {
 
 // UsageFilter represents query filter parameters.
 type UsageFilter struct {
-	RequestID string
-	Outcome   string
 	StartTime *time.Time
 	EndTime   *time.Time
 	Model     string
@@ -239,95 +237,46 @@ type SummaryResponse struct {
 	StreamRequests int64   `json:"stream_requests"`
 	// DroppedRecords counts usage records discarded because the in-memory
 	// queue was full; it makes silent data loss visible on the dashboard.
-	DroppedRecords int64            `json:"dropped_records"`
-	Models         []GroupStat      `json:"model_stats"`
-	Providers      []GroupStat      `json:"provider_stats"`
-	APIKeys        []GroupStat      `json:"api_key_stats"`
-	Auths          []GroupStat      `json:"auth_stats"`
-	Sessions       []GroupStat      `json:"session_stats"`
-	Traces         []GroupStat      `json:"trace_stats"`
-	Selections     []GroupStat      `json:"selection_stats"`
-	UniqueTraces   int64            `json:"unique_traces"`
-	UniqueSessions int64            `json:"unique_sessions"`
-	Lifecycle      LifecycleSummary `json:"lifecycle"`
-	Failures       []FailureStat    `json:"failure_stats"`
-	Bucket         string           `json:"bucket"`
-	Trend          []TrendPoint     `json:"trend"`
+	DroppedRecords int64         `json:"dropped_records"`
+	Models         []GroupStat   `json:"model_stats"`
+	Providers      []GroupStat   `json:"provider_stats"`
+	APIKeys        []GroupStat   `json:"api_key_stats"`
+	Auths          []GroupStat   `json:"auth_stats"`
+	Sessions       []GroupStat   `json:"session_stats"`
+	Traces         []GroupStat   `json:"trace_stats"`
+	Selections     []GroupStat   `json:"selection_stats"`
+	UniqueTraces   int64         `json:"unique_traces"`
+	UniqueSessions int64         `json:"unique_sessions"`
+	Failures       []FailureStat `json:"failure_stats"`
+	Bucket         string        `json:"bucket"`
+	Trend          []TrendPoint  `json:"trend"`
 }
 
 // OverviewResponse 仅序列化首页消费的数据；完整 SummaryResponse 仍供原接口客户端使用。作者：long。
 type OverviewResponse struct {
 	*SummaryResponse
 	// 作者：long。显式覆盖嵌入字段且省略，避免首页为未展示的关联明细传输数万条数据。
-	Traces         []GroupStat       `json:"trace_stats,omitempty"`
-	Selections     []GroupStat       `json:"selection_stats,omitempty"`
-	UniqueTraces   *int64            `json:"unique_traces,omitempty"`
-	UniqueSessions *int64            `json:"unique_sessions,omitempty"`
-	Lifecycle      *LifecycleSummary `json:"lifecycle,omitempty"`
-	Failures       []FailureStat     `json:"failure_stats,omitempty"`
+	Traces         []GroupStat   `json:"trace_stats,omitempty"`
+	Selections     []GroupStat   `json:"selection_stats,omitempty"`
+	UniqueTraces   *int64        `json:"unique_traces,omitempty"`
+	UniqueSessions *int64        `json:"unique_sessions,omitempty"`
+	Failures       []FailureStat `json:"failure_stats,omitempty"`
 }
 
-// LifecycleSummary counts terminal request events independently from usage
-// records, so rejected/canceled requests remain visible even without tokens.
-type LifecycleSummary struct {
-	Total     int64 `json:"total"`
-	Succeeded int64 `json:"succeeded"`
-	Failed    int64 `json:"failed"`
-	Rejected  int64 `json:"rejected"`
-	Canceled  int64 `json:"canceled"`
+// DashboardResponse 保留 KPI、模型计价和趋势，其他维度在选中后独立读取。作者：long。
+type DashboardResponse struct {
+	OverviewResponse
+	Providers []GroupStat `json:"provider_stats,omitempty"`
+	APIKeys   []GroupStat `json:"api_key_stats,omitempty"`
+	Auths     []GroupStat `json:"auth_stats,omitempty"`
+	Sessions  []GroupStat `json:"session_stats,omitempty"`
+	UpdatedAt time.Time   `json:"updated_at"`
 }
 
-// RequestCompletion mirrors the host request.complete callback.
-type RequestCompletion struct {
-	RequestID      string         `json:"RequestID"`
-	TraceID        string         `json:"TraceID"`
-	SourceFormat   string         `json:"SourceFormat"`
-	Model          string         `json:"Model"`
-	RequestedModel string         `json:"RequestedModel"`
-	Stream         bool           `json:"Stream"`
-	Outcome        string         `json:"Outcome"`
-	StatusCode     int            `json:"StatusCode"`
-	Error          string         `json:"Error"`
-	StartedAt      time.Time      `json:"StartedAt"`
-	CompletedAt    time.Time      `json:"CompletedAt"`
-	Metadata       map[string]any `json:"Metadata,omitempty"`
-}
-
-// LifecycleEvent is the persisted terminal request event exposed by the
-// lifecycle management endpoint.
-type LifecycleEvent struct {
-	RequestCompletion
-	ReceivedAt time.Time `json:"received_at"`
-}
-
-type LifecycleListResponse struct {
-	Total    int64            `json:"total"`
-	Page     int              `json:"page"`
-	PageSize int              `json:"page_size"`
-	Items    []LifecycleEvent `json:"items"`
-}
-
-// 作者：long。界面只需要固定终态字段，避免下载任意认证Metadata，也不把终态ID误作计费用量ID。
-type LifecycleViewEvent struct {
-	RequestID      string     `json:"request_id"`
-	TraceID        string     `json:"trace_id"`
-	SourceFormat   string     `json:"source_format"`
-	Model          string     `json:"model"`
-	RequestedModel string     `json:"requested_model"`
-	Stream         bool       `json:"stream"`
-	Outcome        string     `json:"outcome"`
-	StatusCode     int        `json:"status_code"`
-	Error          string     `json:"error,omitempty"`
-	StartedAt      *time.Time `json:"started_at,omitempty"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
-	ReceivedAt     time.Time  `json:"received_at"`
-}
-
-type LifecycleViewResponse struct {
-	Total    int64                `json:"total"`
-	Page     int                  `json:"page"`
-	PageSize int                  `json:"page_size"`
-	Items    []LifecycleViewEvent `json:"items"`
+type DimensionResponse struct {
+	Dimension string      `json:"dimension"`
+	Groups    []GroupStat `json:"groups"`
+	UpdatedAt time.Time   `json:"updated_at"`
 }
 
 // FailureStat aggregates failed requests by upstream status and error type.
@@ -391,23 +340,21 @@ type OptionsResponse struct {
 // ReclaimableBytes is the space held by free pages and WAL data; VACUUM and a
 // WAL truncate checkpoint release it.
 type StorageStats struct {
-	DBPath               string `json:"db_path"`
-	DBSizeBytes          int64  `json:"db_size_bytes"`
-	WALSizeBytes         int64  `json:"wal_size_bytes"`
-	SHMSizeBytes         int64  `json:"shm_size_bytes"`
-	TotalSizeBytes       int64  `json:"total_size_bytes"`
-	RecordCount          int64  `json:"record_count"`
-	LifecycleRecordCount int64  `json:"lifecycle_record_count"`
-	OldestRecordAt       string `json:"oldest_record_at,omitempty"`
-	NewestRecordAt       string `json:"newest_record_at,omitempty"`
-	ReclaimableBytes     int64  `json:"reclaimable_bytes"`
-	RetentionDays        int    `json:"retention_days"`
+	DBPath           string `json:"db_path"`
+	DBSizeBytes      int64  `json:"db_size_bytes"`
+	WALSizeBytes     int64  `json:"wal_size_bytes"`
+	SHMSizeBytes     int64  `json:"shm_size_bytes"`
+	TotalSizeBytes   int64  `json:"total_size_bytes"`
+	RecordCount      int64  `json:"record_count"`
+	OldestRecordAt   string `json:"oldest_record_at,omitempty"`
+	NewestRecordAt   string `json:"newest_record_at,omitempty"`
+	ReclaimableBytes int64  `json:"reclaimable_bytes"`
+	RetentionDays    int    `json:"retention_days"`
 }
 
 // StorageCleanupResponse reports the number of deleted records and the
 // resulting database footprint after an explicit dashboard cleanup. 作者：long
 type StorageCleanupResponse struct {
-	DeletedRecords          int64         `json:"deleted_records"`
-	DeletedLifecycleRecords int64         `json:"deleted_lifecycle_records"`
-	Stats                   *StorageStats `json:"stats"`
+	DeletedRecords int64         `json:"deleted_records"`
+	Stats          *StorageStats `json:"stats"`
 }

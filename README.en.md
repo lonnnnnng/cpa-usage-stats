@@ -10,7 +10,7 @@ Forked from [tom2almighty/cpa-usage-stats](https://github.com/tom2almighty/cpa-u
 
 - Management requests are same-origin only and reject redirects. The `api_base` page parameter, which could send a management key to another server, is removed.
 - Runtime statistics use per-instance snapshots, avoiding recursive read-lock deadlocks during concurrent statistics queries and reconfiguration/quiesce.
-- Summaries use one scan of the required columns while preserving grouping, cache billing and percentile semantics. Lifecycle time indexes and separate count/time endpoint queries speed up lifecycle and storage reads.
+- Summaries use one scan of the required columns while preserving grouping, cache billing and percentile semantics. Separate count/time endpoint queries speed up storage reads.
 - Overview, records and filter options load independently. Pagination does not recalculate summaries, and periodic refresh reuses an in-flight request.
 - Added frontend security and backend concurrency regression tests. This repository's store source and Releases distribute the fixed fork; the original upstream source does not include this fork's independent changes.
 
@@ -28,13 +28,11 @@ These improvements come from [tom2almighty/cpa-usage-stats](https://github.com/t
 - Embedded dashboard with usage trends, breakdowns, token composition, an activity heatmap, request details and storage usage.
 - Configurable retention, excluded models and batch-write parameters.
 
-### Completion events and reliability
+### Usage reliability and migration
 
-The Completions tab shows events reported by CPA, including rejected/canceled requests without token usage. Filter by time, completion request ID, trace ID, model and outcome. Completion IDs and usage execution IDs belong to different layers; a trace can have multiple events. Missing events do not imply an active request, and unreported HTTP status remains unknown.
+Completion-event functionality is removed, including the callback capability, API and response fields. On first opening an older database, schema v2 permanently drops `request_lifecycle` and its indexes, then runs VACUUM and truncates the WAL to reclaim disk space. Usage records are preserved. The version advances only after reclamation succeeds, allowing retries after failure. Older plugins cannot open the migrated database.
 
-The UI uses `/lifecycle?view=events`, which excludes arbitrary Metadata. The original endpoint remains available without this view. Events without completion time use received time for filtering and retention. Usage and completion data share `retention_days`; manual cleanup deletes both in one transaction and returns separate `deleted_records` and `deleted_lifecycle_records` counts. Storage stats add `lifecycle_record_count`.
-
-Repeated usage with the same nonempty execution Request ID is ignored while its first record is retained. Historical duplicates and records without IDs are preserved. A full queue or paused plugin returns a rejection so retry-capable host paths can retry; ordinary local delivery does not guarantee retries. Successful acknowledgment means queued, not yet durable. Completion writes hold the instance lock until storage finishes so reconfiguration cannot close the database early.
+Repeated usage with the same nonempty execution Request ID is ignored while its first record is retained. Historical duplicates and records without IDs are preserved. A full queue or paused plugin returns a rejection so retry-capable host paths can retry; ordinary local delivery does not guarantee retries. Successful acknowledgment means queued, not yet durable.
 
 ### Usage record filters
 
@@ -44,9 +42,21 @@ Model, provider, client key, credential and execution result filters match store
 
 `GET /v0/management/plugins/cpa-usage-stats/summary` retains the complete response and existing range/filter parameters.
 
-The dashboard uses `summary?range=all&view=overview` (also supported for other ranges). This view includes all overview metrics, trends and model/provider/API key/credential/session groups. It skips `trace_stats`, `selection_stats`, `unique_traces`, `unique_sessions`, `lifecycle` and `failure_stats`, which the overview does not display. Omitting `view` continues to return those fields.
+The dashboard uses `summary?range=all&view=dashboard` (all existing ranges also work), returning KPIs, complete model groups, trends and snapshot time `updated_at`. Other dimensions load on selection through `view=dimension&dimension=provider|key|auth|session`; `model` is also supported. Dimension responses contain `dimension`, `groups` and `updated_at`. Groups are not truncated, preserving pricing and all ranking metrics.
 
-The existing management key is still required. The five included dimensions are not truncated, preserving pricing and dimension selection behavior.
+New views share an aggregate snapshot per storage instance, normalized range and effective filters, coalescing concurrent identical requests. Without new data, reads reuse the snapshot. Committed usage marks it dirty: background refresh starts after about 5 seconds; once missing data reaches 10 seconds, new reads wait for a refresh. `refresh=true` waits for a snapshot covering usage committed before the refresh request; queued usage must first reach SQLite. Deletion, retention cleanup and reconfiguration invalidate immediately and discard obsolete in-flight results. The cache holds up to 8 entries and roughly 16 MiB of estimated result memory, evicting entries idle for one minute. Oversized results are returned in full without retention. Cold, invalidated and evicted queries still scan and aggregate; the 5–10 second window is not a cold-query latency guarantee.
+
+Initial authentication uses lightweight `/stats`; filter `/options` loads on the records page. `updated_at` is snapshot construction time, not the last request time. Storage read locks are released before exact percentile calculation and sorting. Frontend model pricing is reused and invalidated after custom-price edits, including edits from another tab.
+
+Legacy `view=overview` still immediately returns all five dimensions, KPIs and trends. Omitting `view` keeps the complete legacy response. Both legacy endpoints remain uncached. All endpoints require the existing management key.
+
+### Display and charts
+
+The dashboard uses fixed Simplified Chinese, K/M units and USD. Light/dark colors follow the operating system. Display, language and theme switchers and their saved preferences are removed. System fonts and static message interpolation replace the embedded font, language runtime, detector and English bundle; unused UI components are removed.
+
+- Hourly/daily trends show token usage as bars on the left axis and request counts as a line on the right axis, with both values in the tooltip and no metric switcher.
+- Dimension rankings retain their own token/cost/request/speed/latency selector.
+- The activity heatmap shows the current filter within a 26-week grid, including today's partial usage. Hourly buckets are assigned to Beijing calendar dates; daily buckets keep the existing backend date semantics. Older dates outside the grid are excluded from its displayed total. Heatmap costs remain estimates based on the blended model price, not exact per-day billing.
 
 ## Development
 
@@ -65,7 +75,7 @@ API requests always target the page origin; `?api_base=` is ignored. For develop
 
 Run `pnpm test` in `web/` for security regressions and `go test -race ./internal/...` for backend regressions. Tests use synthetic keys and local HTTP servers, never a production CPA instance.
 
-Frontend stack: React 19, TypeScript, Vite, Tailwind CSS v4, shadcn, Recharts, i18next.
+Frontend stack: React 19, TypeScript, Vite, Tailwind CSS v4, Base UI, Recharts.
 
 ## Build and deployment
 
@@ -113,7 +123,7 @@ plugins:
 ### Local packaging
 
 ```bash
-./scripts/package-release.sh 0.5.4
+./scripts/package-release.sh 0.6.0
 ```
 
 Artifacts are written to `release-dist/` with platform archives and `checksums.txt`.

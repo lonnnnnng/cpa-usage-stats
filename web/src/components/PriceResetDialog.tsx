@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useI18n } from "@/i18n/context";
+import { t } from "@/lib/messages";
 import { listCustomPrices, type PricingTable, redundantCustomPriceKeys, removeCustomPrices } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
@@ -60,7 +60,6 @@ function ResetOption({
 
 /** 重置价格匹配：清除本地自定义价，让模型回到 models.dev 目录匹配。 */
 export function PriceResetDialog({ open, table, onClose, onDone }: PriceResetDialogProps) {
-  const { t } = useI18n();
   const redundant = redundantCustomPriceKeys(table);
   const total = Object.keys(listCustomPrices()).length;
 

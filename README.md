@@ -10,7 +10,7 @@ CLIProxyAPI（CPA 8.0+）用量统计插件：通过 usage 插件接口采集请
 
 - 管理请求固定同源，并拒绝重定向，移除可能将管理密钥发送至外站的 `api_base` 页面参数。
 - 运行时统计通过实例快照传递，修复统计查询与重配置/暂停并发时递归读锁可能造成的死锁。
-- 汇总改为一次窄列扫描，保留原分组、缓存计费和百分位口径；请求终态增加时间索引，空间统计分别走计数与时间端点查询。
+- 汇总改为一次窄列扫描，保留原分组、缓存计费和百分位口径；空间统计分别走计数与时间端点查询。
 - 首页、明细、筛选选项独立加载，翻页不重新计算汇总；定时刷新复用在途请求，避免慢请求叠加。
 - 增加前端安全与后端并发回归测试。本仓库的插件源与 Releases 指向 fork 修复版；原作者的上游源不包含本 fork 的独立修复。
 
@@ -30,19 +30,16 @@ CLIProxyAPI（CPA 8.0+）用量统计插件：通过 usage 插件接口采集请
 
 ## 增强能力
 
-当前实现兼容 CPA v8 的 `UsageRecord.SelectionID` 和 `request.complete` 回调：
+当前实现兼容 CPA v8 的 `UsageRecord.SelectionID`：
 
 - 调用明细保存调度选择 ID，并支持 Trace/Selection/Session 筛选与聚合；
-- `/v0/management/plugins/cpa-usage-stats/lifecycle` 提供请求终态分页，区分 `succeeded`、`failed`、`rejected`、`canceled`；
 - 旧 SQLite 数据库采用追加式迁移；Worker 停止幂等，批量写入失败会有限重试并报告 `write_errors`。
 
-### 请求终态与统计可靠性
+### 用量可靠性与升级
 
-看板增加“请求终态”页签，可按时间范围、终态 Request ID、Trace ID、模型和成功/失败/拒绝/取消筛选。它展示 CPA 已上报的事件，也包括没有 Token 用量的请求，不代表覆盖全部 HTTP 请求。终态 ID 和用量执行 ID 属于不同层级，同一 Trace 可有多个事件，不进行一对一关联。没有事件不能推断请求仍在运行；取消事件未提供 HTTP 状态时显示为未提供。
+请求终态功能已移除，不再注册 `request.complete` 能力、提供终态接口或返回相关统计字段。升级到数据库 schema v2 时，会永久删除旧 `request_lifecycle` 表及从属索引，并执行 VACUUM 与 WAL 截断回收磁盘空间；用量记录保留。迁移只在旧版库首次打开时执行，回收失败不会推进版本，下次启动可重试。旧插件不支持 schema v2，不能直接加载升级后的库。
 
-页面使用 `/lifecycle?view=events` 的固定字段投影，不传输任意 Metadata；省略 `view` 的原始管理接口保留兼容。终态缺少完成时间时，查询和保留策略使用接收时间。用量和终态共享 `retention_days`；手工清理在同一事务删除选定范围的两类记录，响应分别提供 `deleted_records`、`deleted_lifecycle_records`，空间统计增加 `lifecycle_record_count`。
-
-CPA 的非空 Request ID 表示唯一执行实例。插件在保留窗口内忽略重复 ID 的后续用量投递，采用首次写入值；保留历史重复数据，也兼容没有 ID 的旧记录。队列满或插件暂停时返回明确拒收错误，支持重试的宿主路径可据此重投；普通本地宿主不保证重试，成功回执只表示接受异步队列，不代表已经持久化。终态回调保持实例锁直至落盘，避免重配置关闭正在写入的库。
+CPA 的非空 Request ID 表示唯一执行实例。插件在保留窗口内忽略重复 ID 的后续用量投递，采用首次写入值；保留历史重复数据，也兼容没有 ID 的旧记录。队列满或插件暂停时返回明确拒收错误，支持重试的宿主路径可据此重投；普通本地宿主不保证重试，成功回执只表示接受异步队列，不代表已经持久化。
 
 ### 调用明细筛选
 
@@ -52,9 +49,21 @@ CPA 的非空 Request ID 表示唯一执行实例。插件在保留窗口内忽�
 
 `GET /v0/management/plugins/cpa-usage-stats/summary` 保持完整响应，原有 `range` 和筛选参数继续生效。
 
-首页使用 `summary?range=all&view=overview`（其他范围同样支持），返回全部概览指标、趋势及模型、供应商、客户端 Key、凭据、会话五个维度。这个视图不计算或返回 `trace_stats`、`selection_stats`、`unique_traces`、`unique_sessions`、`lifecycle`、`failure_stats`，避免为首页未展示的关联明细生成和传输大量数据；省略 `view` 仍返回这些字段。
+首页改用 `summary?range=all&view=dashboard`（其他范围同样支持），仅返回 KPI、完整模型分组、趋势和快照生成时间 `updated_at`。打开供应商、客户端 Key、凭据或会话维度时，再请求 `summary?range=all&view=dimension&dimension=provider|key|auth|session`；维度响应为 `dimension`、`groups` 和 `updated_at`，也支持 `dimension=model`。分组不截断，原来的各指标排行与计价功能继续保留。
 
-上述接口仍需原管理密钥。概览不会截断五个维度的结果，费用和维度切换沿用原始完整分组。
+新视图按数据库实例、规范化时间范围和所有实际生效的筛选条件共享聚合快照，相同条件的并发请求合并计算。没有新数据时直接复用；实际写入提交后约 5 秒触发后台刷新，旧快照遗漏的数据达到 10 秒时，新的读取会等待刷新完成。手动刷新使用 `refresh=true`，等待覆盖刷新开始前已提交用量的快照；仍在异步队列中的数据需先写入 SQLite。删除/保留清理和重配置立即失效，旧的在途结果不能重新覆盖新状态。缓存最多 8 组、约 16 MiB 估算结果内存，闲置 1 分钟后回收；过大结果完整返回但不常驻缓存。首次、失效或淘汰后的查询仍需扫描聚合，5～10 秒是数据合并窗口，不是冷查询耗时上限。
+
+首页先用轻量 `/stats` 验证管理密钥；筛选 `/options` 进入调用明细后再加载。`updated_at` 表示聚合快照生成时间，不是最近一次请求时间。数据库读取完成后提前释放存储读锁，再进行精确百分位和分组排序；前端复用模型计价结果，自定义价格和其他标签页改价会使费用缓存失效。
+
+旧 `view=overview` 继续即时返回五个完整维度、KPI 和趋势，省略 `view` 继续返回完整兼容响应；这两个旧接口不使用新缓存。所有接口仍需原管理密钥。
+
+### 页面与图表
+
+页面固定简体中文、K/M 数字单位和美元，深浅色自动跟随系统；已移除显示设置、语言与主题切换及其持久化偏好。使用系统字体，无外部字体下载和内嵌字体负担；中文文案采用静态插值，移除语言运行库、检测器、英文资源和未使用的 UI 组件。
+
+- 按小时/天走势同时展示 Token 总用量柱状图（左轴）与请求次数折线图（右轴），悬停提示同时显示两个值，不再切换走势指标。
+- 维度分布保留自己的指标选择，可继续查看Token、费用、请求、速度和耗时排行。
+- 活动热力图展示当前筛选范围在 26 周网格内的数据。当天尚未结束也显示已经产生的真实累计；小时桶按北京时间归日，按天桶保留后端原有日期口径。超过网格范围的历史数据不会计入图示合计。热力图费用仍按模型混合单价估算，不代表逐日逐模型精确账单。
 
 ## 开发环境配置
 
@@ -73,7 +82,7 @@ cd web && pnpm install --frozen-lockfile && pnpm run dev  # 单独调试前端
 
 安全回归：在 `web/` 中执行 `pnpm test`；后端执行 `go test -race ./internal/...`。测试仅使用合成密钥和本地 HTTP 服务，不连接生产 CPA。
 
-前端技术栈：React 19、TypeScript、Vite、Tailwind CSS v4、shadcn、Recharts、i18next。
+前端技术栈：React 19、TypeScript、Vite、Tailwind CSS v4、Base UI、Recharts。
 
 ## 构建与部署
 
@@ -121,7 +130,7 @@ plugins:
 ### 本地打包
 
 ```bash
-./scripts/package-release.sh 0.5.4
+./scripts/package-release.sh 0.6.0
 ```
 
 产物写入 `release-dist/`，包含平台压缩包与 `checksums.txt`。

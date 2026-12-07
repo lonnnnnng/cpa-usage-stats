@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useFormat } from "@/hooks/use-format";
-import { useI18n } from "@/i18n/context";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
 import { cn } from "@/lib/utils";
-import type { OverviewData } from "@/types";
+import type { DashboardData } from "@/types";
 
 interface TokenBarChartProps {
-  summary: OverviewData | null;
+  summary: DashboardData | null;
   className?: string;
 }
 
@@ -22,8 +22,7 @@ const TOKEN_ITEMS = [
  * 区分 缓存读取、未缓存输入、常规输出、深度推理。
  */
 export function TokenBarChart({ summary, className }: TokenBarChartProps) {
-  const { t } = useI18n();
-  const { formatTokens } = useFormat();
+  const { formatTokens } = formatters;
 
   const cache = summary?.cache_read_tokens ?? 0;
   const input = summary?.input_tokens ?? 0;
@@ -52,7 +51,7 @@ export function TokenBarChart({ summary, className }: TokenBarChartProps) {
         fill: cfg.colorToken,
       };
     });
-  }, [cache, input, output, reasoning, total, t]);
+  }, [cache, input, output, reasoning, total]);
 
   if (total === 0) {
     return (
@@ -64,7 +63,7 @@ export function TokenBarChart({ summary, className }: TokenBarChartProps) {
 
   return (
     <div className={cn("h-52 w-full", className)}>
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 208 }}>
         <BarChart layout="vertical" data={data} margin={{ top: 0, right: 24, left: 0, bottom: 0 }}>
           <CartesianGrid horizontal={false} strokeDasharray="3 3" className="stroke-muted/40" />
           <XAxis
@@ -101,7 +100,7 @@ export function TokenBarChart({ summary, className }: TokenBarChartProps) {
               );
             }}
           />
-          <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={16}>
+          <Bar dataKey="value" radius={[0, 4, 4, 0]} maxBarSize={16} isAnimationActive={false}>
             {data.map((entry) => (
               <Cell key={entry.key} fill={entry.fill} />
             ))}

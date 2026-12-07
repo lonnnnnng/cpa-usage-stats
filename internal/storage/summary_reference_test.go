@@ -99,9 +99,6 @@ func (s *Storage) legacySummary(filter model.UsageFilter, hourly bool) (*model.S
 		if err := s.db.QueryRow(fmt.Sprintf("SELECT COUNT(DISTINCT NULLIF(trace_id, '')), COUNT(DISTINCT NULLIF(session_id, '')) FROM usage_records %s", where), args...).Scan(&resp.UniqueTraces, &resp.UniqueSessions); err != nil {
 			return nil, fmt.Errorf("query correlation counts: %w", err)
 		}
-		if resp.Lifecycle, err = s.GetLifecycleSummaryLocked(filter); err != nil {
-			return nil, err
-		}
 		*group.target = stats
 	}
 

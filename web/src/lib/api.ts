@@ -1,6 +1,6 @@
 import type {
-  LifecycleFilters,
-  LifecycleListResponse,
+  DashboardData,
+  DimensionData,
   OptionsResponse,
   OverviewData,
   RecordListResponse,
@@ -95,6 +95,37 @@ export function fetchOverview(key: string, filters: ApiFilters, signal?: AbortSi
   return request<OverviewData>(key, "/summary", { ...filterParams(filters), view: "overview" }, "GET", signal);
 }
 
+// 作者：long。首页只请求核心数据，维度切换仍取得完整分组，保留每种排行的排序和计价能力。
+export function fetchDashboard(
+  key: string,
+  filters: ApiFilters,
+  signal?: AbortSignal,
+  refresh = false,
+): Promise<DashboardData> {
+  return request<DashboardData>(
+    key,
+    "/summary",
+    { ...filterParams(filters), view: "dashboard", refresh: refresh ? "true" : "" },
+    "GET",
+    signal,
+  );
+}
+
+export function fetchDimension(
+  key: string,
+  filters: ApiFilters,
+  dimension: DimensionData["dimension"],
+  signal?: AbortSignal,
+): Promise<DimensionData> {
+  return request<DimensionData>(
+    key,
+    "/summary",
+    { ...filterParams(filters), view: "dimension", dimension },
+    "GET",
+    signal,
+  );
+}
+
 export function fetchRecords(
   key: string,
   filters: ApiFilters,
@@ -119,34 +150,8 @@ export function fetchOptions(key: string, signal?: AbortSignal): Promise<Options
   return request<OptionsResponse>(key, "/options", {}, "GET", signal);
 }
 
-// 作者：long。终态是独立事件，按自己的筛选查询；界面投影排除无展示用途的任意Metadata。
-export function fetchLifecycle(
-  key: string,
-  range: string,
-  filters: LifecycleFilters,
-  page: number,
-  signal?: AbortSignal,
-): Promise<LifecycleListResponse> {
-  return request<LifecycleListResponse>(
-    key,
-    "/lifecycle",
-    {
-      range,
-      view: "events",
-      request_id: filters.requestId,
-      trace_id: filters.traceId,
-      model: filters.model,
-      outcome: filters.outcome,
-      page: String(page),
-      page_size: "20",
-    },
-    "GET",
-    signal,
-  );
-}
-
-export function fetchStats(key: string): Promise<RuntimeStats> {
-  return request<RuntimeStats>(key, "/stats", {});
+export function fetchStats(key: string, signal?: AbortSignal): Promise<RuntimeStats> {
+  return request<RuntimeStats>(key, "/stats", {}, "GET", signal);
 }
 
 export function fetchStorage(key: string, signal?: AbortSignal): Promise<StorageStats> {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_FORMAT_PREFERENCES } from "../src/lib/format.ts";
+import { formatters } from "../src/lib/format.ts";
 import { cacheHitRatePercent, classifyRequestProtocol, recordLatencyTone } from "../src/lib/metrics.ts";
 
 test("record latency uses the requested green/orange/danger thresholds", () => {
@@ -17,8 +17,11 @@ test("cache hit rate uses OpenAI subset and Anthropic independent semantics", ()
   assert.equal(cacheHitRatePercent(0, 0, 0), null);
 });
 
-test("display settings default to English compact number units", () => {
-  assert.equal(DEFAULT_FORMAT_PREFERENCES.numberStyle, "en-compact");
+test("fixed display preserves compact units and small dollar amounts", () => {
+  assert.equal(formatters.formatTokens(12345), "12.35K");
+  assert.equal(formatters.formatNumber(12345), "12,345");
+  assert.equal(formatters.formatCost(0.004), "$0.0040");
+  assert.equal(formatters.formatUnitPrice(3), "$3");
 });
 
 test("protocol labels expose provider family without inventing an inbound path", () => {

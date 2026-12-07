@@ -41,11 +41,6 @@ func TestSummaryMatchesReleasedSQL(t *testing.T) {
 	if err := s.InsertBatch(records); err != nil {
 		t.Fatal(err)
 	}
-	for _, outcome := range []string{"succeeded", "failed", "rejected", "canceled"} {
-		if err := s.StoreLifecycle(model.RequestCompletion{RequestID: outcome, TraceID: "t1", Outcome: outcome, CompletedAt: now}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	start, end := now.Add(-150*time.Hour), now.Add(-24*time.Hour)
 	failed := true
 	for i, filter := range []model.UsageFilter{{}, {StartTime: &start}, {StartTime: &start, EndTime: &end},
@@ -68,7 +63,6 @@ func TestSummaryMatchesReleasedSQL(t *testing.T) {
 				canonical := func(v *model.SummaryResponse, compact bool) map[string]any {
 					if compact {
 						v.Traces, v.Selections, v.Failures = nil, nil, nil
-						v.Lifecycle = model.LifecycleSummary{}
 						v.UniqueTraces, v.UniqueSessions = 0, 0
 					}
 					for _, group := range []*[]model.GroupStat{&v.Models, &v.Providers, &v.APIKeys, &v.Auths, &v.Sessions, &v.Traces, &v.Selections} {
@@ -145,39 +139,9 @@ func TestPaginationAndStorageBounds(t *testing.T) {
 		if err != nil || r.Total != 2 || len(r.Items) != 0 || r.Items == nil {
 			t.Fatalf("empty records=%+v err=%v", r, err)
 		}
-		l, err := s.GetLifecycle(model.UsageFilter{Page: page, PageSize: 100})
-		if err != nil || len(l.Items) != 0 || l.Items == nil {
-			t.Fatalf("empty lifecycle=%+v err=%v", l, err)
-		}
 	}
 	r, err := s.GetRecords(model.UsageFilter{})
 	if err != nil || r.Items[0].RequestID != "earlier" {
 		t.Fatalf("id order changed=%+v err=%v", r, err)
-	}
-}
-
-func TestLifecycleTimeIndexesAndUpsert(t *testing.T) {
-	s, err := New(filepath.Join(t.TempDir(), "usage.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	for _, name := range []string{"idx_lifecycle_completed", "idx_lifecycle_received"} {
-		var count int
-		err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name=?", name).Scan(&count)
-		if err != nil || count != 1 {
-			t.Fatalf("missing index %s: %v", name, err)
-		}
-	}
-	now := time.Now()
-	for _, event := range []model.RequestCompletion{{RequestID: "a", TraceID: "t", Outcome: "failed", CompletedAt: now.Add(-time.Hour)}, {RequestID: "b", Outcome: "rejected"}, {RequestID: "a", TraceID: "t", Outcome: "succeeded", CompletedAt: now}} {
-		if err := s.StoreLifecycle(event); err != nil {
-			t.Fatal(err)
-		}
-	}
-	start := now.Add(-time.Minute)
-	r, err := s.GetLifecycle(model.UsageFilter{StartTime: &start, Trace: "t"})
-	if err != nil || r.Total != 1 || r.Items[0].Outcome != "succeeded" {
-		t.Fatalf("lifecycle=%+v err=%v", r, err)
 	}
 }

@@ -14,9 +14,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useFormat } from "@/hooks/use-format";
-import { useI18n } from "@/i18n/context";
 import { clearStorage, fetchStorage, keyFingerprint, reclaimStorage, UnauthorizedError } from "@/lib/api";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
 import { cn, formatBytes, formatDateTimeFull } from "@/lib/utils";
 import type { StorageCleanupRange, StorageStats } from "@/types";
 
@@ -51,8 +51,7 @@ export function StorageTab({
   authorized: boolean;
   onUnauthorized: () => void;
 }) {
-  const { t } = useI18n();
-  const { formatNumber } = useFormat();
+  const { formatNumber } = formatters;
   const queryClient = useQueryClient();
   const [reclaimOpen, setReclaimOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -90,14 +89,13 @@ export function StorageTab({
 
   const cleanup = useMutation({
     mutationFn: () => clearStorage(apiKey, cleanupRange),
-    onSuccess: ({ deleted_records, deleted_lifecycle_records, stats }) => {
+    onSuccess: ({ deleted_records, stats }) => {
       queryClient.setQueryData(queryKey, stats);
-      void queryClient.invalidateQueries({ queryKey: ["usage"] });
+      void queryClient.invalidateQueries({ queryKey: ["usage"], predicate: (query) => query.queryKey[2] !== "stats" });
       setClearOpen(false);
       toast.success(
         t("storage.cleared", {
           count: formatNumber(deleted_records),
-          lifecycle: formatNumber(deleted_lifecycle_records),
         }),
       );
     },
@@ -175,11 +173,7 @@ export function StorageTab({
                     value={formatBytes(data.wal_size_bytes)}
                     hint={t("storage.shm_size", { size: formatBytes(data.shm_size_bytes) })}
                   />
-                  <StatCell
-                    label={t("storage.records")}
-                    value={formatNumber(data.record_count)}
-                    hint={t("storage.lifecycle_records", { count: formatNumber(data.lifecycle_record_count) })}
-                  />
+                  <StatCell label={t("storage.records")} value={formatNumber(data.record_count)} />
                 </div>
               </div>
 

@@ -25,7 +25,7 @@ type hostRegistration struct {
 }
 
 // 作者：long。先持读锁再确认写者排队，稳定重现统计查询递归读锁被写者阻塞的交错。
-func TestStatsWithPendingLifecycleWriter(t *testing.T) {
+func TestStatsWithPendingInstanceWriter(t *testing.T) {
 	for _, operation := range []string{"reconfigure", "quiesce"} {
 		t.Run(operation, func(t *testing.T) {
 			p := GetInstance()
@@ -52,7 +52,7 @@ func TestStatsWithPendingLifecycleWriter(t *testing.T) {
 				if time.Now().After(deadline) {
 					p.mu.RUnlock()
 					<-writerDone
-					t.Fatal("lifecycle writer did not reach the instance lock")
+					t.Fatal("instance writer did not reach the lock")
 				}
 				runtime.Gosched()
 			}
@@ -86,7 +86,7 @@ func TestStatsWithPendingLifecycleWriter(t *testing.T) {
 }
 
 // 作者：long。不同实例不能共用统计回调；数据库切换必须先落盘旧队列，再为新库启动独立 worker。
-func TestStatsIsolationAndStorageLifecycle(t *testing.T) {
+func TestStatsIsolationAndStorageReconfiguration(t *testing.T) {
 	p, other := &Instance{}, &Instance{}
 	defer p.handleShutdown()
 	defer other.handleShutdown()
@@ -185,7 +185,7 @@ func manage(t *testing.T, path string, query map[string][]string) model.Manageme
 	return resp
 }
 
-func TestPluginLifecycle(t *testing.T) {
+func TestPluginRegistrationAndShutdown(t *testing.T) {
 	GetInstance().SetEmbeddedHTML([]byte("<!doctype html><title>dashboard</title>"))
 	cfgYAML := []byte("db_path: " + filepath.Join(t.TempDir(), "usage.db") + "\nbatch_size: 1\nflush_interval_ms: 50\n")
 
@@ -217,9 +217,8 @@ func TestPluginLifecycle(t *testing.T) {
 		}
 	}
 
-	completedAt := time.Now()
-	call(t, "request.complete", model.RequestCompletion{RequestID: "req-1", TraceID: "trace-1", Model: "gpt-5", RequestedModel: "gpt-5", Outcome: "succeeded", StatusCode: 200, StartedAt: completedAt.Add(-time.Second), CompletedAt: completedAt})
-	call(t, "usage.handle", model.UsageRecord{RequestID: "req-1", TraceID: "trace-1", SelectionID: "selection-1", Model: "gpt-5", SessionID: "sess-1", ResponseModel: "gpt-5.2", RequestedAt: completedAt, Detail: model.UsageDetail{TotalTokens: 100, CacheReadTokens: 30}})
+	requestedAt := time.Now()
+	call(t, "usage.handle", model.UsageRecord{RequestID: "req-1", TraceID: "trace-1", SelectionID: "selection-1", Model: "gpt-5", SessionID: "sess-1", ResponseModel: "gpt-5.2", RequestedAt: requestedAt, Detail: model.UsageDetail{TotalTokens: 100, CacheReadTokens: 30}})
 	time.Sleep(200 * time.Millisecond)
 
 	resp := manage(t, handler.APIBasePath+"/summary", map[string][]string{"range": {"today"}})
@@ -236,7 +235,7 @@ func TestPluginLifecycle(t *testing.T) {
 	if len(summary.Models) != 1 || summary.Models[0].Secondary != "" {
 		t.Errorf("model stats = %+v", summary.Models)
 	}
-	if summary.UniqueTraces != 1 || summary.UniqueSessions != 1 || summary.Lifecycle.Succeeded != 1 || len(summary.Selections) != 1 || summary.Selections[0].Name != "selection-1" {
+	if summary.UniqueTraces != 1 || summary.UniqueSessions != 1 || len(summary.Selections) != 1 || summary.Selections[0].Name != "selection-1" {
 		t.Errorf("correlation summary = %+v", summary)
 	}
 
@@ -247,12 +246,6 @@ func TestPluginLifecycle(t *testing.T) {
 	}
 	if records.Total != 1 || records.Items[0].SessionID != "sess-1" || records.Items[0].SelectionID != "selection-1" || records.Items[0].ResponseModel != "gpt-5.2" {
 		t.Errorf("records = %+v", records)
-	}
-
-	resp = manage(t, handler.APIBasePath+"/lifecycle", nil)
-	var lifecycle model.LifecycleListResponse
-	if err := json.Unmarshal(resp.Body, &lifecycle); err != nil || resp.StatusCode != 200 || lifecycle.Total != 1 || lifecycle.Items[0].Outcome != "succeeded" {
-		t.Errorf("lifecycle = status %d body %s decoded %+v", resp.StatusCode, resp.Body, lifecycle)
 	}
 
 	resp = manage(t, handler.APIBasePath+"/options", nil)

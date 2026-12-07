@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { PricingState } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
+import { t } from "@/lib/messages";
 import { listCustomPrices } from "@/lib/pricing";
 
 /**
@@ -18,7 +18,6 @@ import { listCustomPrices } from "@/lib/pricing";
  * 所以这里始终展示来源与更新时间，避免被当成账单。
  */
 export function PricingSource({ pricing }: { pricing: PricingState }) {
-  const { t } = useI18n();
   const { table, loading, error, refresh, reload } = pricing;
   const [resetOpen, setResetOpen] = useState(false);
 

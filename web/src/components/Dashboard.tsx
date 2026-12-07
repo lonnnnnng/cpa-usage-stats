@@ -1,32 +1,28 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChartColumn, KeyRound, RefreshCw } from "lucide-react";
-import { useCallback, useState } from "react";
-import { DisplaySettings } from "@/components/DisplaySettings";
+import { useCallback, useRef, useState } from "react";
 import { KeyDialog } from "@/components/KeyDialog";
-import { LifecycleTab } from "@/components/LifecycleTab";
-import { LanguageToggle } from "@/components/language-toggle";
 import { Logo } from "@/components/logo";
 import { OverviewSummary } from "@/components/OverviewTab";
 import { PricingSource } from "@/components/PricingSource";
 import { RecordsTab } from "@/components/RecordsTab";
 import { StorageTab } from "@/components/StorageTab";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useFormat } from "@/hooks/use-format";
 import { useManagementKey } from "@/hooks/use-management-key";
 import { usePricing } from "@/hooks/use-pricing";
-import { useI18n } from "@/i18n/context";
 import { keyFingerprint, UnauthorizedError } from "@/lib/api";
-import { lifecycleQueryOptions, usageQueryOptions } from "@/lib/usage-queries";
+import { formatters } from "@/lib/format";
+import { t } from "@/lib/messages";
+import type { UsageDimension } from "@/lib/metrics";
+import { dimensionQueryOptions, usageQueryOptions } from "@/lib/usage-queries";
 import { cn } from "@/lib/utils";
-import type { LifecycleFilters, RecordsFilters, TimeRange } from "@/types";
+import type { RecordsFilters, TimeRange } from "@/types";
 
-/** 概览拆成多页签后的页签值；@/types 里的 TabKey 只有 overview/records 两态，已不适用 */
-type TabKey = "overview" | "records" | "lifecycle" | "storage";
+type TabKey = "overview" | "records" | "storage";
 
 const PAGE_SIZE_OPTIONS = [15, 30, 50, 100];
 
@@ -52,22 +48,15 @@ const EMPTY_FILTERS: RecordsFilters = {
 };
 
 export function Dashboard() {
-  const { t } = useI18n();
-  const { formatNumber } = useFormat();
+  const { formatNumber } = formatters;
   const { key, source, setKey, clear } = useManagementKey();
   const pricing = usePricing();
 
   const [tab, setTab] = useState<TabKey>("overview");
+  const [dimension, setDimension] = useState<UsageDimension>("model");
   const [range, setRange] = useState<TimeRange>("today");
   const [filters, setFilters] = useState<RecordsFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
-  const [lifecyclePage, setLifecyclePage] = useState(1);
-  const [lifecycleFilters, setLifecycleFilters] = useState<LifecycleFilters>({
-    requestId: "",
-    traceId: "",
-    model: "",
-    outcome: "",
-  });
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
   // 默认每 10 秒保留一次最新快照，用户仍可切换为关闭或其它频率。
   const [autoRefresh, setAutoRefresh] = useState("10");
@@ -75,28 +64,34 @@ export function Dashboard() {
   // 输入密钥后先保持弹窗，等这一轮请求成功再自动关闭，失败则原地显示错误
   const [savingKey, setSavingKey] = useState(false);
   const [rejectedKey, setRejectedKey] = useState<string | null>(null);
-  const rejectCurrentKey = useCallback(() => setRejectedKey(keyFingerprint(key)), [key]);
+  const authEpoch = useRef(0);
+  const selection = JSON.stringify([key, tab, range, dimension, filters, page, pageSize]);
+  const currentSelection = useRef(selection);
+  currentSelection.current = selection;
+  const currentKey = useRef(key);
+  currentKey.current = key;
+  const rejectCurrentKey = useCallback(() => {
+    // 作者：long。旧请求迟到的401只撤销它自己的身份，不能覆盖用户刚输入的新密钥。
+    if (currentKey.current === key) setRejectedKey(keyFingerprint(key));
+  }, [key]);
 
   const queryClient = useQueryClient();
   const definitions = usageQueryOptions(key, range, filters, page, pageSize, rejectCurrentKey);
-  // 作者：long。首次只发送认证探针；错误密钥不重试、不定时重探，防止触发宿主封禁。
+  // 作者：long。首屏只读取内存统计确认管理鉴权，不先扫描历史筛选选项。
+  const authQuery = useQuery({ ...definitions.stats, enabled: Boolean(key) });
+  const authorized =
+    Boolean(key) &&
+    !savingKey &&
+    authQuery.data !== undefined &&
+    authQuery.isFetchedAfterMount &&
+    !(authQuery.error instanceof UnauthorizedError) &&
+    rejectedKey !== keyFingerprint(key);
   const optionsQuery = useQuery({
     ...definitions.options,
-    enabled: Boolean(key),
-    // 作者：long。持续查看明细时低频更新新增模型和凭据；认证失败后停止自动探测，避免宿主封禁。
+    enabled: authorized && tab === "records",
     refetchInterval: (query) =>
-      tab === "records" &&
-      query.state.data !== undefined &&
-      !(query.state.error instanceof UnauthorizedError) &&
-      rejectedKey !== keyFingerprint(key)
-        ? 60_000
-        : false,
+      authorized && tab === "records" && !(query.state.error instanceof UnauthorizedError) ? 60_000 : false,
   });
-  // 作者：long。已通过认证的缓存遇到暂时网络错误仍可恢复，只有401或明确撤销才关闭业务查询。
-  const authorized =
-    optionsQuery.data !== undefined &&
-    !(optionsQuery.error instanceof UnauthorizedError) &&
-    rejectedKey !== keyFingerprint(key);
   const interval = Number(autoRefresh) > 0 ? Number(autoRefresh) * 1000 : false;
   const summaryQuery = useQuery({
     // 作者：long。明细筛选只作用于明细，概览只有全局时间范围，避免出现不可见的隐藏筛选。
@@ -104,27 +99,41 @@ export function Dashboard() {
     enabled: authorized && tab === "overview",
     refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
   });
+  const dimensionEnabled = authorized && tab === "overview" && dimension !== "model" && summaryQuery.data !== undefined;
+  const dimensionQuery = useQuery({
+    ...dimensionQueryOptions(key, range, EMPTY_FILTERS, dimension, rejectCurrentKey),
+    enabled: dimensionEnabled,
+    refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
+  });
   const recordsQuery = useQuery({
     ...definitions.records,
     enabled: authorized && tab === "records",
     refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
   });
-  const lifecycleQuery = useQuery({
-    ...lifecycleQueryOptions(key, range, lifecycleFilters, lifecyclePage, rejectCurrentKey),
-    enabled: authorized && tab === "lifecycle",
-    refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
-  });
-  const activeQuery = tab === "records" ? recordsQuery : tab === "lifecycle" ? lifecycleQuery : summaryQuery;
-  const error = optionsQuery.error ?? activeQuery.error;
+  const activeQuery = tab === "records" ? recordsQuery : tab === "overview" ? summaryQuery : null;
+  const error =
+    authQuery.error ??
+    (tab === "records" ? optionsQuery.error : null) ??
+    activeQuery?.error ??
+    (tab === "overview" && dimension !== "model" ? dimensionQuery.error : null);
   const unauthorized = error instanceof UnauthorizedError || rejectedKey === keyFingerprint(key);
-  const loading = Boolean(key) && !error && (optionsQuery.isPending || (summaryQuery.isPending && !summaryQuery.data));
+  const loading = Boolean(key) && !error && (authQuery.isPending || (summaryQuery.isPending && !summaryQuery.data));
   const recordsLoading =
-    Boolean(key) && !error && (optionsQuery.isPending || (recordsQuery.isPending && !recordsQuery.data));
+    Boolean(key) && !error && (authQuery.isPending || (recordsQuery.isPending && !recordsQuery.data));
   const refreshing = recordsQuery.isFetching && Boolean(recordsQuery.data);
-  const isFetching = optionsQuery.isFetching || activeQuery.isFetching;
-  const summary = summaryQuery.data ?? null;
-  const records = recordsQuery.data ?? null;
-  const options = optionsQuery.data ?? { models: [], providers: [], api_keys: [], auths: [] };
+  const isFetching =
+    authQuery.isFetching ||
+    (tab === "records" && optionsQuery.isFetching) ||
+    activeQuery?.isFetching ||
+    (tab === "overview" && dimension !== "model" && dimensionQuery.isFetching);
+  const summary = authorized ? (summaryQuery.data ?? null) : null;
+  const records = authorized ? (recordsQuery.data ?? null) : null;
+  const options = (authorized ? optionsQuery.data : undefined) ?? {
+    models: [],
+    providers: [],
+    api_keys: [],
+    auths: [],
+  };
   const empty = !summaryQuery.isPlaceholderData && summary !== null && summary.total_requests === 0;
 
   const changeFilters = useCallback((next: RecordsFilters) => {
@@ -134,44 +143,65 @@ export function Dashboard() {
 
   const refresh = async () => {
     if (!key) return;
-    // 作者：long。手动刷新先验密钥，定时刷新由 Query 复用在途请求，不取消重启慢查询。
-    const verified = await optionsQuery.refetch({ cancelRefetch: false });
-    if (verified.isSuccess) {
-      if (rejectedKey === keyFingerprint(key)) {
-        await queryClient.resetQueries({
-          queryKey: ["usage", keyFingerprint(key)],
-          predicate: (query) => query.queryKey[2] !== "options",
+    const epoch = authEpoch.current;
+    const stillCurrent = () => epoch === authEpoch.current && currentSelection.current === selection;
+    // 作者：long。等待中的刷新绑定原身份和页面选择；用户换密钥、日期或维度后不再续发旧操作的请求。
+    await queryClient.fetchQuery({ ...definitions.stats, staleTime: 0 });
+    if (!stillCurrent()) return;
+    if (rejectedKey === keyFingerprint(key)) {
+      await queryClient.resetQueries({
+        queryKey: ["usage", keyFingerprint(key)],
+        predicate: (query) => query.queryKey[2] !== "stats",
+      });
+      if (!stillCurrent()) return;
+      setRejectedKey(null);
+    }
+    if (tab === "storage") {
+      await queryClient.invalidateQueries({ queryKey: definitions.storageKey });
+    } else if (tab === "overview") {
+      await queryClient.fetchQuery({
+        ...usageQueryOptions(key, range, EMPTY_FILTERS, 1, pageSize, rejectCurrentKey, true).summary,
+        staleTime: 0,
+      });
+      if (stillCurrent() && dimension !== "model") {
+        await queryClient.fetchQuery({
+          ...dimensionQueryOptions(key, range, EMPTY_FILTERS, dimension, rejectCurrentKey),
+          staleTime: 0,
         });
-        setRejectedKey(null);
       }
-      if (tab === "storage") {
-        await queryClient.invalidateQueries({ queryKey: definitions.storageKey });
-      } else {
-        await activeQuery.refetch({ cancelRefetch: false });
-      }
+    } else if (tab === "records") {
+      await Promise.all([
+        queryClient.fetchQuery({ ...definitions.options, staleTime: 0 }),
+        queryClient.fetchQuery({ ...definitions.records, staleTime: 0 }),
+      ]);
     }
   };
 
   const saveKey = async (next: string) => {
     const value = next.trim();
+    const epoch = ++authEpoch.current;
+    currentKey.current = value;
+    const stillCurrent = () => epoch === authEpoch.current && currentKey.current === value;
     setSavingKey(true);
     // 作者：long。保存相同密钥也显式重验；只有这次探针成功才能收起输入框，不能借用旧占位数据。
     try {
       setKey(value);
-      const definition = usageQueryOptions(value, range, filters, page, pageSize).options;
+      const definition = usageQueryOptions(value, range, filters, page, pageSize).stats;
       await queryClient.fetchQuery({ ...definition, staleTime: 0 });
+      if (!stillCurrent()) return;
       if (rejectedKey === keyFingerprint(value)) {
         await queryClient.resetQueries({
           queryKey: ["usage", keyFingerprint(value)],
-          predicate: (query) => query.queryKey[2] !== "options",
+          predicate: (query) => query.queryKey[2] !== "stats",
         });
+        if (!stillCurrent()) return;
         setRejectedKey(null);
       }
-      setKeyDialogOpen(false);
+      if (stillCurrent()) setKeyDialogOpen(false);
     } catch {
-      // 错误保留在 options query，输入框继续显示，便于用户修正或重试。
+      // 错误保留在 stats query，输入框继续显示，便于用户修正或重试。
     } finally {
-      setSavingKey(false);
+      if (stillCurrent()) setSavingKey(false);
     }
   };
 
@@ -229,22 +259,18 @@ export function Dashboard() {
             <TabsTrigger value="records" className="h-6.5">
               {t("dashboard.tabs.records")}
             </TabsTrigger>
-            <TabsTrigger value="lifecycle" className="h-6.5">
-              {t("dashboard.tabs.lifecycle")}
-            </TabsTrigger>
             <TabsTrigger value="storage" className="h-6.5">
               {t("dashboard.tabs.storage")}
             </TabsTrigger>
           </TabsList>
           <div className="flex flex-wrap items-center gap-2 sm:flex-1 sm:justify-center">
-            {/* 作者：long。把全局查询与外观控制放在主页签行，避免占用标题栏并保持内容上下文一致。 */}
+            {/* 作者：long。把全局查询控制放在主页签行，避免占用标题栏并保持内容上下文一致。 */}
             <Tabs
               value={range}
               onValueChange={(value) => {
                 if (!value) return;
                 setRange(value as TimeRange);
                 setPage(1);
-                setLifecyclePage(1);
               }}
               className="shrink-0 gap-0"
             >
@@ -278,7 +304,7 @@ export function Dashboard() {
               variant="outline"
               size="sm"
               className="gap-1.5"
-              onClick={() => void refresh()}
+              onClick={() => void refresh().catch(() => {})}
               disabled={!key || isFetching}
             >
               <RefreshCw className={cn(isFetching && "animate-spin")} />
@@ -313,10 +339,6 @@ export function Dashboard() {
                   : t("dashboard.key.status_missing")}
               </TooltipContent>
             </Tooltip>
-
-            <DisplaySettings />
-            <LanguageToggle />
-            <ThemeToggle />
           </div>
           <PricingSource pricing={pricing} />
         </div>
@@ -329,7 +351,15 @@ export function Dashboard() {
               <AlertDescription>{t("dashboard.empty.desc")}</AlertDescription>
             </Alert>
           )}
-          <OverviewSummary summary={summary} loading={loading} pricing={pricing} />
+          <OverviewSummary
+            summary={summary}
+            loading={loading}
+            pricing={pricing}
+            dimension={dimension}
+            onDimensionChange={setDimension}
+            dimensionGroups={authorized ? (dimensionQuery.data?.groups ?? []) : []}
+            dimensionLoading={dimensionEnabled && dimensionQuery.isPending}
+          />
         </TabsContent>
 
         <TabsContent value="records">
@@ -355,26 +385,13 @@ export function Dashboard() {
         <TabsContent value="storage">
           <StorageTab apiKey={key} authorized={authorized} onUnauthorized={rejectCurrentKey} />
         </TabsContent>
-        <TabsContent value="lifecycle">
-          <LifecycleTab
-            data={lifecycleQuery.data ?? null}
-            loading={
-              Boolean(key) && !error && (optionsQuery.isPending || (lifecycleQuery.isPending && !lifecycleQuery.data))
-            }
-            refreshing={lifecycleQuery.isFetching}
-            filters={lifecycleFilters}
-            onFiltersChange={(next) => {
-              setLifecycleFilters(next);
-              setLifecyclePage(1);
-            }}
-            page={lifecyclePage}
-            onPageChange={setLifecyclePage}
-          />
-        </TabsContent>
       </Tabs>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
         <span>{t("pricing.cost_is_estimate")}</span>
+        {summary?.updated_at && (
+          <span>{t("dashboard.snapshot_at", { time: new Date(summary.updated_at).toLocaleTimeString() })}</span>
+        )}
         {summary && <span>{t("records.count", { count: formatNumber(summary.total_requests) })}</span>}
       </footer>
 
@@ -382,7 +399,6 @@ export function Dashboard() {
         open={keyDialogOpen}
         onOpenChange={(open) => {
           setKeyDialogOpen(open);
-          if (!open) setSavingKey(false);
         }}
         hasKey={Boolean(key)}
         source={source}
@@ -391,6 +407,11 @@ export function Dashboard() {
           if (!savingKey) void saveKey(next);
         }}
         onClear={() => {
+          // 作者：long。撤销旧身份缓存后重新探针，面板回落到相同字符串也不能复用旧的认证结果。
+          authEpoch.current++;
+          void queryClient.cancelQueries({ queryKey: ["usage", keyFingerprint(key)] });
+          queryClient.removeQueries({ queryKey: ["usage", keyFingerprint(key)] });
+          setRejectedKey(null);
           clear();
           setSavingKey(false);
           setKeyDialogOpen(false);

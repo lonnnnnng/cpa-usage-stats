@@ -1,6 +1,6 @@
 import type { GroupStat } from "@/types";
 
-/** 用量图表可切换的指标，主图与维度分布共用同一选择。 */
+/** 维度分布可切换的排行指标；走势固定显示 Token 和请求。 */
 export type UsageMetric = "tokens" | "cost" | "requests" | "speed" | "latency";
 
 export const USAGE_METRICS: UsageMetric[] = ["tokens", "cost", "requests", "speed", "latency"];

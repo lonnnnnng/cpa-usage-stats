@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { lifecycleQueryOptions, usageQueryOptions } from "../src/lib/usage-queries.ts";
-import type { OverviewData, RecordsFilters } from "../src/types/index.ts";
+import { dimensionQueryOptions, usageQueryOptions } from "../src/lib/usage-queries.ts";
+import type { DashboardData, RecordsFilters } from "../src/types/index.ts";
 
 const filters: RecordsFilters = {
   model: "",
@@ -15,7 +15,7 @@ const filters: RecordsFilters = {
   status: "all",
   keyword: "",
 };
-const overview: OverviewData = {
+const overview: DashboardData = {
   total_requests: 7,
   success_requests: 7,
   failed_requests: 0,
@@ -37,10 +37,7 @@ const overview: OverviewData = {
   stream_requests: 0,
   dropped_records: 0,
   model_stats: [],
-  provider_stats: [],
-  api_key_stats: [],
-  auth_stats: [],
-  session_stats: [],
+  updated_at: "2026-12-07T00:00:00Z",
   bucket: "day",
   trend: [],
 };
@@ -57,20 +54,6 @@ function browser() {
   });
 }
 
-test("completion queries isolate filters, pagination and credentials while sharing cleanup invalidation", () => {
-  const filter = { requestId: "life-1", traceId: "", model: "", outcome: "" as const };
-  const a = lifecycleQueryOptions("synthetic-a", "all", filter, 1);
-  const b = lifecycleQueryOptions("synthetic-a", "all", filter, 2);
-  assert.equal(a.queryKey[0], "usage");
-  assert.notDeepEqual(a.queryKey, b.queryKey);
-  assert.notDeepEqual(a.queryKey, lifecycleQueryOptions("synthetic-b", "all", filter, 1).queryKey);
-  assert.notDeepEqual(a.queryKey, lifecycleQueryOptions("synthetic-a", "today", filter, 1).queryKey);
-  assert.notDeepEqual(
-    a.queryKey,
-    lifecycleQueryOptions("synthetic-a", "all", { ...filter, outcome: "rejected" }, 1).queryKey,
-  );
-});
-
 test("pagination never changes summary or option cache keys; credentials isolate caches", () => {
   const a = usageQueryOptions("synthetic-a", "all", filters, 1, 15);
   const b = usageQueryOptions("synthetic-a", "all", filters, 2, 100);
@@ -85,25 +68,20 @@ test("invalid authentication probe has no retries or downstream requests", async
   const fetchMock = mock.method(globalThis, "fetch", async () => new Response("{}", { status: 401 }));
   const client = new QueryClient();
   try {
-    await assert.rejects(client.fetchQuery(usageQueryOptions("synthetic-invalid", "all", filters, 1, 15).options));
+    await assert.rejects(client.fetchQuery(usageQueryOptions("synthetic-invalid", "all", filters, 1, 15).stats));
     assert.equal(fetchMock.mock.calls.length, 1);
-    assert.ok(String(fetchMock.mock.calls[0].arguments[0]).endsWith("/options"));
+    assert.ok(String(fetchMock.mock.calls[0].arguments[0]).endsWith("/stats"));
+    assert.equal(usageQueryOptions("synthetic-invalid", "all", filters, 1, 15).stats.refetchOnReconnect, false);
   } finally {
     client.clear();
   }
 });
 
-test("a completion 401 revokes authorization once; network errors do not revoke it", async () => {
+test("a records 401 revokes authorization once; network errors do not revoke it", async () => {
   browser();
   const client = new QueryClient();
   let rejected = 0;
-  const options = lifecycleQueryOptions(
-    "synthetic-ok",
-    "all",
-    { requestId: "", traceId: "", model: "", outcome: "" },
-    1,
-    () => rejected++,
-  );
+  const options = usageQueryOptions("synthetic-ok", "all", filters, 1, 15, () => rejected++).records;
   const fetchMock = mock.method(globalThis, "fetch", async () => new Response("{}", { status: 401 }));
   try {
     await assert.rejects(client.fetchQuery(options));
@@ -151,6 +129,33 @@ test("refresh reuses pending request; changing filters aborts obsolete fetch", a
   } finally {
     unsubscribe();
     observer.destroy();
+    client.clear();
+  }
+});
+
+test("dimension keys isolate identities, ranges and selection without leaking placeholders", () => {
+  const a = dimensionQueryOptions("key-a", "all", filters, "session");
+  for (const b of [
+    dimensionQueryOptions("key-b", "all", filters, "session"),
+    dimensionQueryOptions("key-a", "today", filters, "session"),
+    dimensionQueryOptions("key-a", "all", filters, "provider"),
+  ]) {
+    assert.notDeepEqual(a.queryKey, b.queryKey);
+  }
+  assert.equal(a.placeholderData, undefined);
+  assert.equal(a.queryKey[0], "usage");
+});
+
+test("options and dimension 401 revoke authenticated session", async () => {
+  browser();
+  const client = new QueryClient();
+  mock.method(globalThis, "fetch", async () => new Response("{}", { status: 401 }));
+  let revoked = 0;
+  try {
+    await assert.rejects(client.fetchQuery(usageQueryOptions("key-a", "all", filters, 1, 15, () => revoked++).options));
+    await assert.rejects(client.fetchQuery(dimensionQueryOptions("key-a", "all", filters, "session", () => revoked++)));
+    assert.equal(revoked, 2);
+  } finally {
     client.clear();
   }
 });

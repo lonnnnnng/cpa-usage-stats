@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
@@ -116,8 +117,20 @@ func (s *Storage) GetOverview(filter model.UsageFilter, hourly bool) (*model.Sum
 }
 
 func (s *Storage) summary(filter model.UsageFilter, hourly, overview bool) (*model.SummaryResponse, error) {
+	return s.summaryContext(context.Background(), filter, hourly, overview)
+}
+
+func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, hourly, overview bool) (*model.SummaryResponse, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	if mark, ok := ctx.Value(overviewSnapshotMarker{}).(func()); ok {
+		mark()
+	}
+	locked := true
+	defer func() {
+		if locked {
+			s.mu.RUnlock()
+		}
+	}()
 	where, args := buildWhere(filter)
 	bucketLen := 10
 	response := &model.SummaryResponse{Bucket: "day", SuccessRate: 100}
@@ -129,7 +142,7 @@ func (s *Storage) summary(filter model.UsageFilter, hourly, overview bool) (*mod
 		correlationColumns = "'', ''"
 	}
 	// 作者：long。一次只读取聚合需要的窄列，避免九次窗口排序反复搬运错误正文、响应头与整条明细。
-	rows, err := s.db.Query(fmt.Sprintf(`SELECT COALESCE(model, ''), COALESCE(provider, ''),
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT COALESCE(model, ''), COALESCE(provider, ''),
 		COALESCE(api_key, ''), COALESCE(auth_id, ''), COALESCE(auth_index, ''), COALESCE(auth_type, ''),
 		COALESCE(session_id, ''), %s, SUBSTR(requested_at, 1, %d),
 		failed, total_tokens, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
@@ -170,6 +183,17 @@ func (s *Storage) summary(filter model.UsageFilter, hourly, overview bool) (*mod
 	if readErr != nil {
 		return nil, fmt.Errorf("read summary rows: %w", readErr)
 	}
+	// 作者：long。完整接口的额外 SQL 仍在同一读锁保护下完成；此后的百分位和排序只使用本地聚合，尽早让用量写入继续。
+	if !overview {
+		if response.Failures, err = s.failureStats(where, args); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.RUnlock()
+	locked = false
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	response.TotalRequests, response.FailedRequests = total.requests, total.failed
 	response.SuccessRequests = total.requests - total.failed
 	if total.requests > 0 {
@@ -198,13 +222,6 @@ func (s *Storage) summary(filter model.UsageFilter, hourly, overview bool) (*mod
 		response.UniqueSessions = int64(len(groups[4]))
 		if _, ok := groups[4][summaryGroupKey{""}]; ok {
 			response.UniqueSessions--
-		}
-		// 作者：long。终态与失败汇总只执行一次，禁止再放入维度循环重复扫描。
-		if response.Lifecycle, err = s.GetLifecycleSummaryLocked(filter); err != nil {
-			return nil, err
-		}
-		if response.Failures, err = s.failureStats(where, args); err != nil {
-			return nil, err
 		}
 	}
 	response.Trend = make([]model.TrendPoint, 0, len(buckets))
