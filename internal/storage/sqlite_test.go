@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -536,9 +537,9 @@ func TestSummaryDerivedMetrics(t *testing.T) {
 	if summary.StreamRequests != 5 {
 		t.Errorf("stream requests = %d, want 5", summary.StreamRequests)
 	}
-	// 200 output tokens over (latency - ttft): 100ms,200ms,...  -> avg 2000 t/s
-	if summary.AvgOutputTps <= 0 {
-		t.Errorf("avg output tps = %v, want > 0", summary.AvgOutputTps)
+	// 作者：long。50ms 短窗不参与，余下 800 Token / 1200ms 按时间加权。
+	if want := 800.0 * 1000 / 1200; math.Abs(summary.AvgOutputTps-want) > 1e-9 || summary.TPSSamples != 4 {
+		t.Errorf("avg output tps = %v (%d samples), want %v (4 samples)", summary.AvgOutputTps, summary.TPSSamples, want)
 	}
 
 	if len(summary.Auths) != 2 {

@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  formatBucket,
-  formatDateTime,
-  formatDateTimeFull,
-  formatDisplayDateKey,
-  parseBackendTimestamp,
-} from "../src/lib/utils.ts";
+import { formatBucket, formatDateTime, formatDateTimeFull, parseBackendTimestamp } from "../src/lib/utils.ts";
 
 test("converts RFC3339 UTC records to UTC+8", () => {
   assert.equal(formatDateTime("2026-10-24T06:12:34.000Z"), "10-24 14:12:34");
@@ -30,5 +24,5 @@ test("rejects invalid timestamps and preserves the display calendar date", () =>
   assert.equal(formatDateTime("not-a-time"), "-");
   const date = parseBackendTimestamp("2026-10-24T23:30:00Z");
   assert.ok(date);
-  assert.equal(formatDisplayDateKey(date), "2026-10-25");
+  assert.equal(formatDateTimeFull(date.toISOString()), "2026-10-25 07:30:00");
 });

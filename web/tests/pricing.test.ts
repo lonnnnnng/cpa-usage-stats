@@ -6,6 +6,7 @@ import {
   invalidateCustomPricing,
   type PricingTable,
   priceFor,
+  recordCost,
   removeCustomPrice,
   setCustomPrice,
   totalCost,
@@ -75,6 +76,8 @@ test("pricing shares storage and calculation, but custom edits and new catalog i
     p95_latency_ms: 0,
     avg_ttft_ms: 0,
     stream_requests: 0,
+    avg_output_tps: 0,
+    tps_samples: 0,
   };
   const first = groupCostDetails(table, group);
   assert.equal(first?.cost, 2);
@@ -111,4 +114,36 @@ test("saving a custom price re-reads another tab's pending edit", () => {
   const saved = JSON.parse(values.get("cpa-usage-stats.custom-pricing.v1") ?? "{}");
   assert.deepEqual(saved.remote, { input: 2, output: 3 });
   assert.deepEqual(saved.local, { input: 5, output: 6 });
+});
+
+// 作者：long。明细与聚合必须共享旧缓存读的兼容口径，否则同一用量会出现不同费用。
+test("record pricing uses effective legacy cache reads and excludes Anthropic write fallback", () => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+  const table: PricingTable = {
+    fetchedAt: 0,
+    models: { test: { openai: { input: 2, output: 3, cacheRead: 0.5, cacheWrite: 4 } } },
+  };
+  const record = {
+    model: "test",
+    provider: "openai",
+    executor_type: "",
+    source: "",
+    input_tokens: 1000,
+    output_tokens: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 0,
+    cached_tokens: 300,
+    cache_creation_tokens: 0,
+  } as Parameters<typeof recordCost>[1];
+  assert.equal(recordCost(table, record)?.breakdown.cacheReadTokens, 300);
+  assert.equal(recordCost(table, record)?.cost, 0.00155);
+  const creation = {
+    ...record,
+    provider: "anthropic",
+    input_tokens: 100,
+    cached_tokens: 100,
+    cache_creation_tokens: 100,
+  };
+  assert.equal(recordCost(table, creation)?.breakdown.cacheReadTokens, 0);
+  assert.ok(Math.abs((recordCost(table, creation)?.cost ?? -1) - 0.0006) < 1e-12);
 });

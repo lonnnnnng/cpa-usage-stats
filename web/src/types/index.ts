@@ -15,6 +15,8 @@ export interface GroupStat {
   p95_latency_ms: number;
   avg_ttft_ms: number;
   stream_requests: number;
+  avg_output_tps: number;
+  tps_samples: number;
 }
 
 export interface TrendPoint {
@@ -49,6 +51,10 @@ export interface SummaryData {
   cache_read_tokens: number;
   cache_creation_tokens: number;
   cache_hit_rate: number;
+  cache_prompt_tokens: number;
+  latency_samples: number;
+  ttft_samples: number;
+  tps_samples: number;
   avg_latency_ms: number;
   avg_ttft_ms: number;
   p50_latency_ms: number;

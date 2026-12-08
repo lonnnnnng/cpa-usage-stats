@@ -32,7 +32,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { PricingState } from "@/hooks/use-pricing";
 import { formatters } from "@/lib/format";
 import { t } from "@/lib/messages";
-import { cacheHitRatePercent, classifyRequestProtocol, recordLatencyTone, toneTextClass } from "@/lib/metrics";
+import {
+  cacheHitRatePercent,
+  classifyRequestProtocol,
+  effectiveCacheRead,
+  recordLatencyTone,
+  recordTPS,
+  recordTTFT,
+  toneTextClass,
+} from "@/lib/metrics";
 import { type RecordCost, recordCost } from "@/lib/pricing";
 import { cn, copyToClipboard, formatDateTimeFull, formatDuration, maskApiKey } from "@/lib/utils";
 import type { OptionsResponse, RecordListResponse, RecordsFilters, StoredRecord } from "@/types";
@@ -161,6 +169,15 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
 
 function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
   const { formatNumber, formatCost } = formatters;
+  const cacheRead = effectiveCacheRead(record);
+  const cacheRate = cacheHitRatePercent(
+    record.input_tokens,
+    cacheRead,
+    record.cache_creation_tokens,
+    record.provider,
+    record.executor_type,
+    record.source,
+  );
   const hasFailure = Boolean(record.failure_body) || Object.keys(record.response_headers ?? {}).length > 0;
 
   // 字段压成一行行的内联条目；长值截断并悬浮展示，避免每条记录展开后占据整屏
@@ -228,9 +245,7 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
     ...(record.reasoning_tokens > 0
       ? [{ label: t("records.detail.token_reasoning"), value: formatNumber(record.reasoning_tokens) }]
       : []),
-    ...(record.cache_read_tokens > 0
-      ? [{ label: t("records.detail.token_cache_read"), value: formatNumber(record.cache_read_tokens) }]
-      : []),
+    ...(cacheRead > 0 ? [{ label: t("records.detail.token_cache_read"), value: formatNumber(cacheRead) }] : []),
     ...(record.cache_creation_tokens > 0
       ? [{ label: t("records.detail.token_cache_write"), value: formatNumber(record.cache_creation_tokens) }]
       : []),
@@ -274,28 +289,8 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
     ...(record.audio_output_tokens != null
       ? [{ label: t("records.detail.token_audio_output"), value: formatNumber(record.audio_output_tokens) }]
       : []),
-    ...(cacheHitRatePercent(
-      record.input_tokens,
-      record.cache_read_tokens,
-      record.cache_creation_tokens,
-      record.provider,
-      record.executor_type,
-      record.source,
-    ) !== null
-      ? [
-          {
-            label: t("records.detail.token_cache_rate"),
-            value: `${cacheHitRatePercent(
-              record.input_tokens,
-              record.cache_read_tokens,
-              record.cache_creation_tokens,
-              record.provider,
-              record.executor_type,
-              record.source,
-            )?.toFixed(1)}%`,
-            emphasis: true,
-          },
-        ]
+    ...(cacheRate !== null
+      ? [{ label: t("records.detail.token_cache_rate"), value: `${cacheRate.toFixed(1)}%`, emphasis: true }]
       : []),
     { label: t("records.detail.token_total"), value: formatNumber(record.total_tokens), emphasis: true },
     ...(cost ? [{ label: t("records.detail.estimate_label"), value: formatCost(cost.cost), emphasis: true }] : []),
@@ -630,11 +625,7 @@ export function RecordsTab({
                   : items.map((record) => {
                       const expanded = expandedId === record.id;
                       const cost = recordCost(pricing.table, record);
-                      const generationMs = record.ttft_ms > 0 ? record.latency_ms - record.ttft_ms : record.latency_ms;
-                      const throughput =
-                        generationMs > 100 && record.output_tokens > 0
-                          ? (record.output_tokens / (generationMs / 1000)).toFixed(1)
-                          : null;
+                      const throughput = recordTPS(record)?.toFixed(1) ?? null;
 
                       return (
                         <RecordRows
@@ -774,9 +765,11 @@ function RecordRows({
   const { formatNumber } = formatters;
   const protocol = classifyRequestProtocol(record.provider, record.executor_type, record.source);
   const protocolLabel = t(`records.row.protocol_${protocol}`);
+  const cacheRead = effectiveCacheRead(record);
+  const ttft = recordTTFT(record);
   const cacheRate = cacheHitRatePercent(
     record.input_tokens,
-    record.cache_read_tokens,
+    cacheRead,
     record.cache_creation_tokens,
     record.provider,
     record.executor_type,
@@ -872,7 +865,7 @@ function RecordRows({
             <TokenMetric
               icon={Database}
               label={t("records.row.token_cache")}
-              value={record.cached_tokens}
+              value={cacheRead}
               className="text-amber-600 dark:text-amber-400"
               formatNumber={formatNumber}
             />
@@ -887,7 +880,7 @@ function RecordRows({
         </TableCell>
         <TableCell className="w-32 py-3 text-right font-mono text-xs tabular-nums">
           <div className="space-y-1">
-            <div>{cacheRate === null ? "-" : `${cacheRate.toFixed(1)}%`}</div>
+            <div>{cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}</div>
             <Badge variant="outline" className="max-w-full truncate text-[10px] font-normal" title={protocolLabel}>
               {protocolLabel}
             </Badge>
@@ -899,23 +892,22 @@ function RecordRows({
         <TableCell className="w-40 py-3 pr-4 whitespace-nowrap text-right font-mono tabular-nums">
           <div className="space-y-1 text-xs">
             <div
-              className={cn(
-                "flex items-center justify-end gap-1",
-                toneTextClass(recordLatencyTone(record.ttft_ms > 0 ? record.ttft_ms : null)),
-              )}
+              title={t("metrics.ttft_hint")}
+              className={cn("flex items-center justify-end gap-1", toneTextClass(recordLatencyTone(ttft)))}
             >
               <span className="text-muted-foreground">{t("records.row.first_token")}</span>
-              <span>{record.ttft_ms > 0 ? formatDuration(record.ttft_ms) : "-"}</span>
+              <span>{ttft === null ? "—" : formatDuration(ttft)}</span>
             </div>
             <div
+              title={t("metrics.latency_hint")}
               className={cn("flex items-center justify-end gap-1", toneTextClass(recordLatencyTone(record.latency_ms)))}
             >
               <span className="text-muted-foreground">{t("records.row.total_duration")}</span>
-              <span>{record.latency_ms > 0 ? formatDuration(record.latency_ms) : "-"}</span>
+              <span>{record.latency_ms > 0 ? formatDuration(record.latency_ms) : "—"}</span>
             </div>
-            <div className="flex items-center justify-end gap-1 text-muted-foreground">
-              <span>{t("records.row.output_tps")}</span>
-              <span>{throughput ? t("records.row.throughput", { value: throughput }) : "-"}</span>
+            <div className="flex items-center justify-end gap-1 text-muted-foreground" title={t("metrics.tps_hint")}>
+              <span>{t("records.row.tps")}</span>
+              <span>{throughput ? t("records.row.throughput", { value: throughput }) : "—"}</span>
             </div>
           </div>
         </TableCell>

@@ -10,8 +10,8 @@ import (
 
 type summaryTotals struct {
 	requests, failed, tokens, input, output, reasoning, cached, read, creation int64
-	latency, ttft, streams, ttftCount, tpsCount, prompt                        int64
-	tps                                                                        float64
+	latency, latencyCount, ttft, streams, ttftCount, tpsCount, prompt          int64
+	tpsTokens, generationMs, hitRead                                           int64
 	latencies                                                                  []int64
 }
 
@@ -31,17 +31,28 @@ func (a *summaryTotals) add(r *summaryRow) {
 	a.cached += r.cached
 	a.read += r.read
 	a.creation += r.creation
-	a.prompt += r.prompt
-	a.latency += r.latency
-	a.latencies = append(a.latencies, r.latency)
+	// 作者：long。缺失或矛盾的提示用量不参与命中率，不能凭空补出 100% 命中。
+	if r.input >= 0 && r.read >= 0 && r.creation >= 0 && r.prompt > 0 && r.read <= r.prompt {
+		a.prompt += r.prompt
+		a.hitRead += r.read
+	}
+	// 作者：long。失败请求的等待仍是真实耗时；未采集的零值不能拉低平均值和百分位。
+	if r.latency > 0 {
+		a.latency += r.latency
+		a.latencyCount++
+		a.latencies = append(a.latencies, r.latency)
+	}
 	if r.stream == 1 {
 		a.streams++
-		if r.ttft > 0 {
+		if r.ttft > 0 && r.ttft <= r.latency {
 			a.ttft += r.ttft
 			a.ttftCount++
 		}
-		if r.latency > r.ttft && r.output > 0 {
-			a.tps += float64(r.output) * 1000 / float64(r.latency-r.ttft)
+		// 作者：long。仅估算成功流式请求；小于等于 100ms 的差值易被缓冲和毫秒精度放大。
+		// 按时间加权，避免大量极短请求的瞬时比率主导总览；明细采用相同样本规则。
+		if r.failed == 0 && r.ttft > 0 && r.latency-r.ttft > 100 && r.output > 0 {
+			a.tpsTokens += r.output
+			a.generationMs += r.latency - r.ttft
 			a.tpsCount++
 		}
 	}
@@ -87,8 +98,9 @@ func (groups summaryGroups) stats(auth bool) []model.GroupStat {
 		result = append(result, model.GroupStat{Name: name, Secondary: key[1], Requests: a.requests,
 			Failed: a.failed, TotalTokens: a.tokens, InputTokens: a.input, OutputTokens: a.output,
 			ReasoningTokens: a.reasoning, CachedTokens: a.cached, CacheReadTokens: a.read,
-			CacheCreationTokens: a.creation, AvgLatencyMs: average(a.latency, a.requests),
-			P95LatencyMs: p95, AvgTtftMs: average(a.ttft, a.ttftCount), StreamRequests: a.streams})
+			CacheCreationTokens: a.creation, AvgLatencyMs: average(a.latency, a.latencyCount),
+			P95LatencyMs: p95, AvgTtftMs: average(a.ttft, a.ttftCount), StreamRequests: a.streams,
+			AvgOutputTps: average(a.tpsTokens, a.generationMs) * 1000, TPSSamples: a.tpsCount})
 	}
 	// 作者：long。保持 tokens/requests 降序；同值再按身份排序，让刷新与接口对照有稳定次序。
 	sort.Slice(result, func(i, j int) bool {
@@ -202,14 +214,14 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 	response.TotalTokens, response.InputTokens, response.OutputTokens = total.tokens, total.input, total.output
 	response.ReasoningTokens, response.CachedTokens = total.reasoning, total.cached
 	response.CacheReadTokens, response.CacheCreationTokens = total.read, total.creation
-	response.AvgLatencyMs, response.AvgTTFTMs = average(total.latency, total.requests), average(total.ttft, total.ttftCount)
+	response.AvgLatencyMs, response.AvgTTFTMs = average(total.latency, total.latencyCount), average(total.ttft, total.ttftCount)
+	response.LatencySamples, response.TTFTSamples, response.TPSSamples = total.latencyCount, total.ttftCount, total.tpsCount
+	response.CachePromptTokens = total.prompt
 	response.P50LatencyMs, response.P95LatencyMs, response.P99LatencyMs = total.percentiles()
 	response.StreamRequests = total.streams
-	if total.tpsCount > 0 {
-		response.AvgOutputTps = total.tps / float64(total.tpsCount)
-	}
+	response.AvgOutputTps = average(total.tpsTokens, total.generationMs) * 1000
 	if total.prompt > 0 {
-		response.CacheHitRate = float64(total.read) / float64(total.prompt) * 100
+		response.CacheHitRate = float64(total.hitRead) / float64(total.prompt) * 100
 	}
 	response.Models, response.Providers, response.APIKeys = groups[0].stats(false), groups[1].stats(false), groups[2].stats(false)
 	response.Auths, response.Sessions = groups[3].stats(true), groups[4].stats(false)
@@ -228,7 +240,7 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 	for key, a := range buckets {
 		_, p95, _ := a.percentiles()
 		response.Trend = append(response.Trend, model.TrendPoint{Bucket: key, Requests: a.requests, Failed: a.failed,
-			Tokens: a.tokens, InputTokens: a.input, OutputTokens: a.output, AvgLatencyMs: average(a.latency, a.requests), P95LatencyMs: p95})
+			Tokens: a.tokens, InputTokens: a.input, OutputTokens: a.output, AvgLatencyMs: average(a.latency, a.latencyCount), P95LatencyMs: p95})
 	}
 	sort.Slice(response.Trend, func(i, j int) bool { return response.Trend[i].Bucket < response.Trend[j].Bucket })
 	return response, nil

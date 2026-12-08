@@ -25,7 +25,7 @@ These improvements come from [tom2almighty/cpa-usage-stats](https://github.com/t
 ## Overview
 
 - Collects requests, tokens, latency and failures, then writes them to SQLite in asynchronous batches.
-- Embedded dashboard with usage trends, breakdowns, token composition, an activity heatmap, request details and storage usage.
+- Embedded dashboard with metric cards, usage trends, dimension rankings, request details and storage usage.
 - Configurable retention, excluded models and batch-write parameters.
 
 ### Usage reliability and migration
@@ -56,7 +56,15 @@ The dashboard uses fixed Simplified Chinese, K/M units and USD. Light/dark color
 
 - Hourly/daily trends show token usage as bars on the left axis and request counts as a line on the right axis, with both values in the tooltip and no metric switcher.
 - Dimension rankings retain their own token/cost/request/speed/latency selector.
-- The activity heatmap shows the current filter within a 26-week grid, including today's partial usage. Hourly buckets are assigned to Beijing calendar dates; daily buckets keep the existing backend date semantics. Older dates outside the grid are excluded from its displayed total. Heatmap costs remain estimates based on the blended model price, not exact per-day billing.
+
+### Metric definitions
+
+- Token cards retain CPA-reported total, input, output, reasoning, cache-read and cache-write counters. They may overlap: OpenAI/Codex include cache in input and reasoning in output; Anthropic separates cache; Gemini separates reasoning. Never add them to reconstruct the reported total. The activity heatmap, its dedicated aggregation and the token composition chart are removed.
+- Cache hit rate is token-weighted, not the fraction of requests hitting cache. Its denominator is input for OpenAI/Codex, or input + read + write for Anthropic. Legacy Anthropic cache creation is not mistaken for a read. Missing/negative/inconsistent prompt samples are excluded; `cache_prompt_tokens` exposes the valid denominator. Custom channels still depend on protocol metadata.
+- Latency averages and nearest-rank percentiles include successful and failed requests with positive upstream execution duration, not client end-to-end latency. `latency_samples` reports coverage.
+- TTFT includes streaming samples with `0 < ttft_ms <= latency_ms`, including failures with valid timing. `ttft_samples` reports coverage. CPA may capture the first content event or the first response-body byte, depending on the executor. It is not guaranteed to be the first text token. Non-streaming, missing or inconsistent record TTFT displays `—` without changing raw records.
+- TPS uses successful streaming samples with positive output, valid TTFT and a duration difference greater than 100ms. A record uses `output_tokens * 1000 / (latency_ms - ttft_ms)`; overview and dimension groups use `SUM(output_tokens) * 1000 / SUM(latency_ms - ttft_ms)` over the same samples. `tps_samples` reports coverage; groups also expose `avg_output_tps`. This time-weighted estimate avoids averaging inflated short-window ratios, but remains sensitive to buffering, clock origins and provider output semantics. It is not native model decoding speed. Missing TTFT never falls back to end-to-end TPS.
+- Missing valid samples display `—`; a real zero cache hit rate remains `0.0%`. Cost is a catalog-price estimate over priced models with coverage shown; no matched models displays `—`. Pricing uses model/provider groups; custom channels without identifiable protocol labels can still have cache/reasoning cost discrepancies. This is not an actual bill.
 
 ## Development
 
@@ -123,7 +131,7 @@ plugins:
 ### Local packaging
 
 ```bash
-./scripts/package-release.sh 0.6.0
+./scripts/package-release.sh 0.6.1
 ```
 
 Artifacts are written to `release-dist/` with platform archives and `checksums.txt`.

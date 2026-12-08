@@ -13,7 +13,7 @@ import (
 	"cpa-usage-stats/internal/model"
 )
 
-func TestSummaryMatchesReleasedSQL(t *testing.T) {
+func TestSummaryUnchangedCountersMatchReleasedSQL(t *testing.T) {
 	s, err := New(filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -61,11 +61,22 @@ func TestSummaryMatchesReleasedSQL(t *testing.T) {
 					t.Fatal(err)
 				}
 				canonical := func(v *model.SummaryResponse, compact bool) map[string]any {
+					// 作者：long。旧 SQL 只对照未改变的计数、分组与筛选；新统计口径由独立已知样本校验。
+					v.AvgLatencyMs, v.AvgTTFTMs, v.AvgOutputTps = 0, 0, 0
+					v.P50LatencyMs, v.P95LatencyMs, v.P99LatencyMs, v.CacheHitRate = 0, 0, 0, 0
+					v.LatencySamples, v.TTFTSamples, v.TPSSamples, v.CachePromptTokens = 0, 0, 0, 0
+					for i := range v.Trend {
+						v.Trend[i].AvgLatencyMs, v.Trend[i].P95LatencyMs = 0, 0
+					}
 					if compact {
 						v.Traces, v.Selections, v.Failures = nil, nil, nil
 						v.UniqueTraces, v.UniqueSessions = 0, 0
 					}
 					for _, group := range []*[]model.GroupStat{&v.Models, &v.Providers, &v.APIKeys, &v.Auths, &v.Sessions, &v.Traces, &v.Selections} {
+						for i := range *group {
+							g := &(*group)[i]
+							g.AvgLatencyMs, g.P95LatencyMs, g.AvgTtftMs, g.AvgOutputTps, g.TPSSamples = 0, 0, 0, 0, 0
+						}
 						sort.Slice(*group, func(i, j int) bool {
 							a, _ := json.Marshal((*group)[i])
 							b, _ := json.Marshal((*group)[j])

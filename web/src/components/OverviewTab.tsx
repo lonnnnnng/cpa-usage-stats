@@ -1,12 +1,15 @@
 import {
   Activity,
   AlertTriangle,
-  CalendarDays,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ChartColumn,
   CircleDollarSign,
   Clock,
-  Cpu,
+  Database,
   Gauge,
+  Info,
+  Sigma,
   Timer,
   TrendingUp,
   Zap,
@@ -14,13 +17,12 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { CustomPriceModal } from "@/components/CustomPriceModal";
-import { ActivityHeatmap } from "@/components/charts/ActivityHeatmap";
 import { DimensionBreakdown } from "@/components/charts/DimensionBreakdown";
-import { TokenBarChart } from "@/components/charts/TokenBarChart";
 import { UsageTimeChart } from "@/components/charts/UsageTimeChart";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { PricingState } from "@/hooks/use-pricing";
@@ -52,8 +54,7 @@ interface OverviewSectionProps {
 }
 
 /**
- * 指标条里的一格。6 格共享一个外框，靠 1px 间隙透出分隔线，
- * 比 6 张独立卡片少一层边框、也更像一组数据。
+ * 作者：long。指标共享外框并提供可聚焦的口径提示，避免把重叠 Token 当作互斥组成。
  */
 function MetricCell({
   title,
@@ -61,18 +62,39 @@ function MetricCell({
   value,
   sub,
   loading = false,
+  hint,
 }: {
   title: string;
   icon: ReactNode;
   value: ReactNode;
   sub: ReactNode;
   loading?: boolean;
+  hint?: string;
 }) {
+  const [hintOpen, setHintOpen] = useState(false);
   return (
     <div className="bg-card p-4">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span className="[&_svg]:size-3.5">{icon}</span>
         <span className="truncate">{title}</span>
+        {hint && (
+          <>
+            <button
+              type="button"
+              aria-label={`${title}：统计口径`}
+              onClick={() => setHintOpen(true)}
+              className="rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Info className="size-3" />
+            </button>
+            <Dialog open={hintOpen} onOpenChange={setHintOpen}>
+              <DialogContent>
+                <DialogTitle>{title}</DialogTitle>
+                <DialogDescription className="leading-relaxed">{hint}</DialogDescription>
+              </DialogContent>
+            </Dialog>
+          </>
+        )}
       </div>
       {loading ? (
         <div className="mt-2 space-y-1.5">
@@ -89,7 +111,7 @@ function MetricCell({
   );
 }
 
-/** 用量总览：KPI + 用量走势 + 维度分布 + Token 构成 + 活动热力图 */
+/** 作者：long。Token 原始计数集中展示，保留走势和按需维度排行。 */
 export function OverviewSummary({
   summary,
   loading,
@@ -109,7 +131,7 @@ export function OverviewSummary({
 
   return (
     <div className="space-y-6">
-      {/* KPI：6 格共享一个外框，2/3/6 列递进，任何断点都整除 */}
+      {/* 作者：long。12 个指标按 2/3/6 列排列；Token 子项可能重叠，不强行凑成总量。 */}
       <div className="overflow-hidden rounded-xl bg-border ring-1 ring-foreground/10">
         <div className="grid grid-cols-2 gap-px md:grid-cols-3 xl:grid-cols-6">
           <MetricCell
@@ -119,10 +141,12 @@ export function OverviewSummary({
             value={formatNumber(summary?.total_requests ?? 0)}
             sub={
               <>
-                <span className="font-medium text-foreground">{formatPercent(summary?.success_rate ?? 100)}</span>
+                <span className="font-medium text-foreground">
+                  {summary?.total_requests ? formatPercent(summary.success_rate) : "—"}
+                </span>
                 <span>{t("overview.kpi.success_rate")}</span>
-                {summary && summary.failed_requests > 0 && (
-                  <span className="ml-1 font-medium text-destructive">
+                {!!summary?.failed_requests && (
+                  <span className="font-medium text-destructive">
                     ({t("overview.kpi.failed_count", { count: formatNumber(summary.failed_requests) })})
                   </span>
                 )}
@@ -134,33 +158,22 @@ export function OverviewSummary({
             icon={<Zap />}
             loading={loading}
             value={formatTokens(summary?.total_tokens ?? 0)}
-            sub={
-              <>
-                <span>
-                  {t("overview.kpi.io_short", {
-                    input: formatTokens(summary?.input_tokens ?? 0),
-                    output: formatTokens(summary?.output_tokens ?? 0),
-                  })}
-                </span>
-                <span>·</span>
-                <span>{t("overview.kpi.reasoning", { value: formatTokens(summary?.reasoning_tokens ?? 0) })}</span>
-              </>
-            }
+            sub={t("overview.kpi.reported_total")}
+            hint={t("metrics.tokens_hint")}
           />
           <MetricCell
-            title={t("overview.kpi.cache")}
-            icon={<Gauge />}
-            loading={loading}
-            value={formatPercent(summary?.cache_hit_rate ?? 0)}
+            title={t("overview.kpi.cost")}
+            icon={<CircleDollarSign />}
+            loading={loading || pricing.loading}
+            value={costs.priced > 0 ? formatCost(costs.cost) : "—"}
             sub={
-              <>
-                <span>{t("overview.kpi.cache_read", { value: formatTokens(summary?.cache_read_tokens ?? 0) })}</span>
-                <span>·</span>
-                <span>
-                  {t("overview.kpi.cache_write", { value: formatTokens(summary?.cache_creation_tokens ?? 0) })}
-                </span>
-              </>
+              !pricing.table && !pricing.loading
+                ? t("overview.kpi.pricing_unavailable")
+                : costs.total > 0
+                  ? t("overview.kpi.priced", { priced: costs.priced, total: costs.total })
+                  : t("overview.kpi.no_cost_data")
             }
+            hint={t("pricing.cost_is_estimate")}
           />
           <MetricCell
             title={t("overview.kpi.latency")}
@@ -168,59 +181,67 @@ export function OverviewSummary({
             loading={loading}
             value={
               <span className={toneTextClass(latencyTone(summary?.avg_latency_ms ?? 0))}>
-                {formatDuration(summary?.avg_latency_ms ?? 0)}
+                {summary?.latency_samples ? formatDuration(summary.avg_latency_ms) : "—"}
               </span>
             }
             sub={
               <>
-                <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                  <span>TTFT</span>
-                  <span className={toneTextClass(latencyTone(summary?.avg_ttft_ms ?? 0))}>
-                    {formatDuration(summary?.avg_ttft_ms ?? 0)}
-                  </span>
-                </span>
-                <span>·</span>
-                <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-                  <span>P95</span>
-                  <span className="font-medium text-foreground">{formatDuration(summary?.p95_latency_ms ?? 0)}</span>
-                </span>
+                P95 {summary?.latency_samples ? formatDuration(summary.p95_latency_ms) : "—"} ·{" "}
+                {t("overview.kpi.samples", { count: formatNumber(summary?.latency_samples ?? 0) })}
               </>
             }
+            hint={t("metrics.latency_hint")}
           />
           <MetricCell
-            title={t("overview.kpi.throughput")}
+            title={t("overview.kpi.ttft")}
             icon={<Timer />}
             loading={loading}
             value={
-              <span className={toneTextClass(speedTone(summary?.avg_output_tps ?? 0))}>
-                {t("overview.kpi.tps", { value: (summary?.avg_output_tps ?? 0).toFixed(1) })}
+              <span className={toneTextClass(latencyTone(summary?.avg_ttft_ms ?? 0))}>
+                {summary?.ttft_samples ? formatDuration(summary.avg_ttft_ms) : "—"}
               </span>
             }
-            sub={
-              <span className="truncate">
-                {t("overview.kpi.stream_share", {
-                  count: formatNumber(summary?.stream_requests ?? 0),
-                  total: formatNumber(summary?.total_requests ?? 0),
-                })}
-              </span>
-            }
+            sub={t("overview.kpi.samples", { count: formatNumber(summary?.ttft_samples ?? 0) })}
+            hint={t("metrics.ttft_hint")}
           />
           <MetricCell
-            title={t("overview.kpi.cost")}
-            icon={<CircleDollarSign />}
-            loading={loading || pricing.loading}
-            value={pricing.table ? formatCost(costs.cost) : "-"}
-            sub={
-              !pricing.table && !pricing.loading ? (
-                <span>{t("overview.kpi.pricing_unavailable")}</span>
-              ) : costs.total > 0 ? (
-                <span className="truncate">
-                  {t("overview.kpi.priced", { priced: costs.priced, total: costs.total })}
-                </span>
-              ) : (
-                <span>{t("overview.kpi.no_cost_data")}</span>
-              )
+            title={t("overview.kpi.throughput")}
+            icon={<Gauge />}
+            loading={loading}
+            value={
+              <span className={toneTextClass(speedTone(summary?.avg_output_tps ?? null))}>
+                {summary?.tps_samples ? t("overview.kpi.tps", { value: summary.avg_output_tps.toFixed(1) }) : "—"}
+              </span>
             }
+            sub={t("overview.kpi.samples", { count: formatNumber(summary?.tps_samples ?? 0) })}
+            hint={t("metrics.tps_hint")}
+          />
+          {(
+            [
+              ["input", summary?.input_tokens, <ArrowDownToLine key="input" />, "input_note"],
+              ["output", summary?.output_tokens, <ArrowUpFromLine key="output" />, "output_note"],
+              ["reasoning", summary?.reasoning_tokens, <Sigma key="reasoning" />, "reasoning_note"],
+              ["cache_read", summary?.cache_read_tokens, <Database key="read" />, "cache_read_note"],
+              ["cache_write", summary?.cache_creation_tokens, <Database key="write" />, "cache_write_note"],
+            ] as const
+          ).map(([key, value, icon, note]) => (
+            <MetricCell
+              key={key}
+              title={t(`overview.kpi.${key}`)}
+              icon={icon}
+              loading={loading}
+              value={formatTokens(value ?? 0)}
+              sub={t(`overview.kpi.${note}`)}
+              hint={t("metrics.tokens_hint")}
+            />
+          ))}
+          <MetricCell
+            title={t("overview.kpi.cache")}
+            icon={<Gauge />}
+            loading={loading}
+            value={summary?.cache_prompt_tokens ? formatPercent(summary.cache_hit_rate) : "—"}
+            sub={t("overview.kpi.cache_note")}
+            hint={t("metrics.cache_hint")}
           />
         </div>
       </div>
@@ -291,38 +312,6 @@ export function OverviewSummary({
                 metric={metric}
                 pricing={pricing}
               />
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* 第二排：Token 构成 + 活动热力图，热力图占两列保持可读宽度 */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="flex flex-col lg:col-span-1">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Cpu className="size-4 text-muted-foreground" />
-              {t("overview.tokens_dist.title")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-1 items-center pt-2">
-            {loading ? <Skeleton className="h-52 w-full" /> : <TokenBarChart summary={summary} />}
-          </CardContent>
-        </Card>
-
-        {/* GitHub 风格活动热力图：按天查看请求 / Token / 费用 */}
-        <Card className="flex flex-col lg:col-span-2">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <CalendarDays className="size-4 text-muted-foreground" />
-              {t("heatmap.title")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="pt-2">
-            {loading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : (
-              <ActivityHeatmap summary={summary} pricingTable={pricing.table} />
             )}
           </CardContent>
         </Card>

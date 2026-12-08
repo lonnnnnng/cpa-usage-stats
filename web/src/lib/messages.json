@@ -61,28 +61,30 @@
     "kpi": {
       "requests": "总请求数",
       "tokens": "Token 总消耗",
-      "latency": "平均响应 / 首字延迟",
+      "latency": "平均响应",
       "cost": "预估成本",
       "success_rate": "成功率",
       "failed_count": "{{count}} 失败",
-      "reasoning": "思考 {{value}}",
-      "cache_read": "缓存读 {{value}}",
-      "cache_write": "缓存写 {{value}}",
+      "reasoning": "推理 Token",
+      "cache_read": "缓存读取 Token",
+      "cache_write": "缓存写入 Token",
       "priced": "{{priced}}/{{total}} 个模型已匹配价格",
       "pricing_unavailable": "价格数据不可用",
       "no_cost_data": "暂无价格数据",
       "cache": "缓存命中率",
-      "throughput": "平均输出吞吐",
-      "tps": "{{value}} t/s",
-      "stream_share": "{{count}}/{{total}} 为流式请求",
-      "io_short": "入 {{input}} / 出 {{output}}"
-    },
-    "tokens_dist": {
-      "title": "Token 构成与分布",
-      "cache": "缓存读取",
-      "input": "输入提示",
-      "output": "生成输出",
-      "reasoning": "深度推理"
+      "throughput": "TPS",
+      "tps": "{{value}} Token/s",
+      "ttft": "平均首字延迟",
+      "samples": "{{count}} 个有效样本",
+      "reported_total": "CPA 上报总量",
+      "input": "输入 Token",
+      "output": "输出 Token",
+      "input_note": "包含关系由上游决定",
+      "output_note": "可能已包含推理 Token",
+      "reasoning_note": "不与输出直接相加",
+      "cache_read_note": "可能已包含在输入中",
+      "cache_write_note": "写入不算缓存命中",
+      "cache_note": "按提示 Token 加权"
     },
     "trend": {
       "tokens_axis": "Token 用量",
@@ -120,7 +122,7 @@
       "all_desc": "目录里没有的模型也会一并清除，共 {{count}} 条。",
       "done": "已清理 {{count}} 条自定义价"
     },
-    "cost_is_estimate": "成本按模型列表价估算，仅作参考",
+    "cost_is_estimate": "成本按已匹配模型的列表价估算。自定义渠道的协议识别和实际折扣可能不同，仅作参考",
     "match": {
       "custom": "自定义单价",
       "fuzzy": "推断自 {{id}}",
@@ -187,11 +189,11 @@
       "protocol_unknown": "未知",
       "token_input": "输入 Token",
       "token_output": "输出 Token",
-      "token_cache": "缓存 Token",
+      "token_cache": "缓存读取 Token",
       "token_total": "总 Token",
       "first_token": "首字",
       "total_duration": "总耗时",
-      "output_tps": "输出 TPS"
+      "tps": "TPS"
     },
     "detail": {
       "request_id": "Request ID",
@@ -305,9 +307,9 @@
     "metric_tokens": "Token",
     "metric_cost": "费用",
     "metric_requests": "请求",
-    "metric_speed": "速度",
+    "metric_speed": "TPS",
     "metric_latency": "耗时",
-    "tps": "{{value}} tokens/s",
+    "tps": "{{value}} Token/s",
     "empty": "当前范围内没有可用的用量数据",
     "cost_unavailable": "定价表未就绪，无法折算费用",
     "dim_model": "模型",
@@ -316,17 +318,11 @@
     "dim_auth": "凭据",
     "dim_key": "客户端 Key"
   },
-  "heatmap": {
-    "title": "活动热力图",
-    "summary": "当前筛选 · 图示 {{days}} 天合计 {{total}}",
-    "metric_tokens": "Token",
-    "metric_requests": "请求",
-    "metric_cost": "费用",
-    "weekday_mon": "一",
-    "weekday_wed": "三",
-    "weekday_fri": "五",
-    "less": "少",
-    "more": "多",
-    "empty": "当前范围内没有可用的活动数据"
+  "metrics": {
+    "tokens_hint": "各项均保留 CPA 上报口径。OpenAI/Codex 输入包含缓存、输出包含推理；Anthropic 缓存与输入分开；Gemini 推理与输出分开。各项可能重叠，不应直接相加，总量以 CPA 上报为准。",
+    "cache_hint": "缓存读取 Token ÷ 有效提示 Token，按 Token 加权，并非命中请求数占比。OpenAI/Codex 的分母为输入；Anthropic 为输入 + 缓存读取 + 缓存写入。缺失或矛盾用量不参与计算；自定义渠道的协议无法完全识别。",
+    "latency_hint": "CPA 上游执行阶段的耗时，不是客户端端到端耗时。平均值和百分位包含成功及失败请求，仅统计大于 0 的有效耗时。",
+    "ttft_hint": "仅统计有效流式计时。CPA 部分通道记录首个内容事件，部分通道记录首个响应字节，不保证是第一个文字 Token。未采集、非流式或首字晚于总耗时显示 —。",
+    "tps_hint": "估算值：输出 Token ÷（总耗时 − 首字耗时）。仅统计成功流式请求，要求有效首字、正输出，且时间差大于 100ms。汇总按总输出 ÷ 总时间差计算，不平均各请求的 TPS；网关计时与缓冲会影响结果。"
   }
 }

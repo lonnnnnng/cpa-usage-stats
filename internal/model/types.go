@@ -223,18 +223,20 @@ type SummaryResponse struct {
 	CachedTokens        int64   `json:"cached_tokens"`
 	CacheReadTokens     int64   `json:"cache_read_tokens"`
 	CacheCreationTokens int64   `json:"cache_creation_tokens"`
-	// CacheHitRate is the share of all prompt tokens served from cache. CPA
-	// reports uncached input, cache reads, and cache creation separately, so
-	// cache creation must remain in the denominator even though it is not a hit.
-	// 作者：long
-	CacheHitRate   float64 `json:"cache_hit_rate"`
-	AvgLatencyMs   float64 `json:"avg_latency_ms"`
-	AvgTTFTMs      float64 `json:"avg_ttft_ms"`
-	P50LatencyMs   float64 `json:"p50_latency_ms"`
-	P95LatencyMs   float64 `json:"p95_latency_ms"`
-	P99LatencyMs   float64 `json:"p99_latency_ms"`
-	AvgOutputTps   float64 `json:"avg_output_tps"`
-	StreamRequests int64   `json:"stream_requests"`
+	// 作者：long。命中率按有效提示 Token 加权；OpenAI 输入包含缓存，Anthropic 三种输入独立。
+	// 样本数用于区分未采集与真实零值，接口保留原数值字段兼容已有客户端。
+	CachePromptTokens int64   `json:"cache_prompt_tokens"`
+	LatencySamples    int64   `json:"latency_samples"`
+	TTFTSamples       int64   `json:"ttft_samples"`
+	TPSSamples        int64   `json:"tps_samples"`
+	CacheHitRate      float64 `json:"cache_hit_rate"`
+	AvgLatencyMs      float64 `json:"avg_latency_ms"`
+	AvgTTFTMs         float64 `json:"avg_ttft_ms"`
+	P50LatencyMs      float64 `json:"p50_latency_ms"`
+	P95LatencyMs      float64 `json:"p95_latency_ms"`
+	P99LatencyMs      float64 `json:"p99_latency_ms"`
+	AvgOutputTps      float64 `json:"avg_output_tps"`
+	StreamRequests    int64   `json:"stream_requests"`
 	// DroppedRecords counts usage records discarded because the in-memory
 	// queue was full; it makes silent data loss visible on the dashboard.
 	DroppedRecords int64         `json:"dropped_records"`
@@ -306,6 +308,9 @@ type GroupStat struct {
 	P95LatencyMs        float64 `json:"p95_latency_ms"`
 	AvgTtftMs           float64 `json:"avg_ttft_ms"`
 	StreamRequests      int64   `json:"stream_requests"`
+	// 作者：long。维度排行与总览共享有效生成时间加权的 TPS，不能用端到端耗时替代。
+	AvgOutputTps float64 `json:"avg_output_tps"`
+	TPSSamples   int64   `json:"tps_samples"`
 }
 
 // TrendPoint is one hour ("2006-01-02 15") or day ("2006-01-02") bucket.

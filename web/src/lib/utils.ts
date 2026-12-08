@@ -104,12 +104,6 @@ export function formatDateTimeFull(stored: string | undefined): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
-/** 将时间转换为北京时间的日历日期，供热力图按天聚合。 */
-export function formatDisplayDateKey(date: Date): string {
-  const parts = displayParts(date);
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
 /** 小时桶 "2026-09-28 15" → "23:00"；天桶 → "09-28"（北京时间） */
 export function formatBucket(bucket: string, hourly: boolean): string {
   const date = parseBackendTimestamp(bucket, hourly ? "hour" : "day");

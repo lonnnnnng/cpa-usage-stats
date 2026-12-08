@@ -24,21 +24,16 @@ func ClassifyCacheSemantics(provider, executorType, source, model string) CacheS
 }
 
 // CacheHitRate returns the percentage of prompt tokens served from cache.
-// The fallback for a missing input total keeps malformed/legacy records from
-// producing a divide-by-zero result while preserving the provider-specific
-// denominator for valid records.
-// 作者：long
+// 作者：long。缺失提示总量时不从缓存量猜分母，避免无依据地显示完全命中。
 func CacheHitRate(input, cacheRead, cacheCreation int64, semantics CacheSemantics) (float64, bool) {
-	if cacheRead < 0 || cacheCreation < 0 {
+	if input < 0 || cacheRead < 0 || cacheCreation < 0 {
 		return 0, false
 	}
 	denominator := input
 	if semantics == CacheIndependent {
 		denominator = input + cacheRead + cacheCreation
-	} else if denominator <= 0 {
-		denominator = cacheRead + cacheCreation
 	}
-	if denominator <= 0 {
+	if denominator <= 0 || cacheRead > denominator {
 		return 0, false
 	}
 	return float64(cacheRead) / float64(denominator) * 100, true

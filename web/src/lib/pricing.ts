@@ -1,4 +1,5 @@
 import type { GroupStat, StoredRecord } from "@/types";
+import { effectiveCacheRead } from "./metrics.ts";
 
 /**
  * Model pricing from models.dev (https://github.com/anomalyco/models.dev)
@@ -617,7 +618,7 @@ function usageOfRecord(record: StoredRecord): TokenUsage {
     input: record.input_tokens,
     output: record.output_tokens,
     reasoning: record.reasoning_tokens,
-    cacheRead: record.cache_read_tokens,
+    cacheRead: effectiveCacheRead(record),
     cacheWrite: record.cache_creation_tokens,
   };
 }
@@ -704,8 +705,7 @@ export function totalCost(table: PricingTable | null, groups: GroupStat[]): Cost
 }
 
 /**
- * Blended cost per token across the priced groups. Trend buckets only carry
- * token totals, so per-bucket cost is estimated by applying this rate.
+ * 作者：long。其他维度缺少逐模型数据，用已定价模型的混合单价估算费用。
  */
 export function costPerToken(table: PricingTable | null, groups: GroupStat[]): number | null {
   let cost = 0;

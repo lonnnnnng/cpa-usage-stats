@@ -37,9 +37,10 @@ const (
 // Anthropic records keep uncached input, cache reads, and cache writes apart.
 // 作者：long
 const (
-	effectiveCacheReadSQL = "CASE WHEN cache_read_tokens > 0 THEN cache_read_tokens ELSE cached_tokens END"
+	// 作者：long。CPA 的 Anthropic 旧 cached_tokens 在只写缓存时等于写入量，不能回退为命中量。
+	effectiveCacheReadSQL = "CASE WHEN cache_read_tokens != 0 THEN cache_read_tokens WHEN " + anthropicCacheSQL + " AND cache_creation_tokens > 0 THEN 0 ELSE cached_tokens END"
 	anthropicCacheSQL     = "(INSTR(LOWER(COALESCE(provider, '')), 'anthropic') > 0 OR INSTR(LOWER(COALESCE(provider, '')), 'claude') > 0 OR INSTR(LOWER(COALESCE(executor_type, '')), 'anthropic') > 0 OR INSTR(LOWER(COALESCE(executor_type, '')), 'claude') > 0 OR INSTR(LOWER(COALESCE(source, '')), 'anthropic') > 0 OR INSTR(LOWER(COALESCE(source, '')), 'claude') > 0)"
-	cachePromptSQL        = "CASE WHEN " + anthropicCacheSQL + " THEN input_tokens + (" + effectiveCacheReadSQL + ") + cache_creation_tokens WHEN input_tokens > 0 THEN input_tokens ELSE (" + effectiveCacheReadSQL + ") + cache_creation_tokens END"
+	cachePromptSQL        = "CASE WHEN " + anthropicCacheSQL + " THEN input_tokens + (" + effectiveCacheReadSQL + ") + cache_creation_tokens ELSE input_tokens END"
 )
 
 // errorTypeKeys are the JSON paths upstream APIs use for a machine-readable

@@ -49,13 +49,13 @@ export function DimensionBreakdown({ stats, dimension, metric, pricing, classNam
       // 模型维度逐模型计价；其它维度没有逐模型数据，只能按整体混合单价估算。
       const cost =
         dimension === "model"
-          ? (groupCostDetails(pricing.table, stat)?.cost ?? 0)
+          ? (groupCostDetails(pricing.table, stat)?.cost ?? null)
           : costRate === null
-            ? 0
+            ? null
             : stat.total_tokens * costRate;
-      return { stat, cost, value: groupMetricValue(stat, metric, cost) };
+      return { stat, cost, value: groupMetricValue(stat, metric, cost ?? 0) };
     })
-    .filter((row) => row.value > 0)
+    .filter((row) => (metric === "cost" ? row.cost !== null && row.value >= 0 : row.value > 0))
     .sort((a, b) => b.value - a.value)
     .slice(0, VISIBLE_ROWS)
     .map((row, index) => ({ ...row, fill: barColor(index) }));
@@ -76,7 +76,7 @@ export function DimensionBreakdown({ stats, dimension, metric, pricing, classNam
     );
   }
 
-  const max = rows[0].value;
+  const max = Math.max(1, rows[0].value);
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -86,7 +86,12 @@ export function DimensionBreakdown({ stats, dimension, metric, pricing, classNam
             <span className="min-w-0 truncate font-mono text-xs text-foreground" title={fullLabel(dimension, stat)}>
               {shortLabel(dimension, stat)}
             </span>
-            <span className="shrink-0 font-mono text-xs font-medium tabular-nums">{formatValue(value)}</span>
+            <span
+              className="shrink-0 font-mono text-xs font-medium tabular-nums"
+              title={metric === "speed" ? t("metrics.tps_hint") : undefined}
+            >
+              {formatValue(value)}
+            </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
             <div
@@ -102,7 +107,7 @@ export function DimensionBreakdown({ stats, dimension, metric, pricing, classNam
               {t("usage_chart.metric_tokens")} {formatTokens(stat.total_tokens)}
             </span>
             <span>
-              {t("usage_chart.metric_cost")} {formatCost(cost)}
+              {t("usage_chart.metric_cost")} {cost === null ? "—" : formatCost(cost)}
             </span>
             {stat.failed > 0 && (
               <span className="text-destructive">{t("overview.kpi.failed_count", { count: stat.failed })}</span>

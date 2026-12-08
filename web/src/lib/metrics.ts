@@ -1,4 +1,4 @@
-import type { GroupStat } from "@/types";
+import type { GroupStat, StoredRecord } from "@/types";
 
 /** 维度分布可切换的排行指标；走势固定显示 Token 和请求。 */
 export type UsageMetric = "tokens" | "cost" | "requests" | "speed" | "latency";
@@ -61,10 +61,49 @@ export function cacheHitRatePercent(
   executorType = "",
   source = "",
 ): number | null {
-  if (cacheRead < 0 || cacheCreation < 0) return null;
+  if (![input, cacheRead, cacheCreation].every(Number.isFinite) || input < 0 || cacheRead < 0 || cacheCreation < 0)
+    return null;
   const semantics = classifyCacheSemantics(provider, executorType, source);
-  const prompt = semantics === "independent" ? input + cacheRead + cacheCreation : input || cacheRead + cacheCreation;
-  return prompt > 0 ? (cacheRead / prompt) * 100 : null;
+  const prompt = semantics === "independent" ? input + cacheRead + cacheCreation : input;
+  return prompt > 0 && cacheRead <= prompt ? (cacheRead / prompt) * 100 : null;
+}
+
+/** 作者：long。与后端旧字段兼容规则一致，Anthropic 只写缓存时 cached_tokens 不能当作读取。 */
+export function effectiveCacheRead(
+  record: Pick<
+    StoredRecord,
+    "cache_read_tokens" | "cached_tokens" | "cache_creation_tokens" | "provider" | "executor_type" | "source"
+  >,
+): number {
+  if (record.cache_read_tokens !== 0) return record.cache_read_tokens;
+  if (
+    classifyCacheSemantics(record.provider, record.executor_type, record.source) === "independent" &&
+    record.cache_creation_tokens > 0
+  )
+    return 0;
+  return record.cached_tokens;
+}
+
+type RequestTiming = Pick<StoredRecord, "latency_ms" | "ttft_ms" | "stream" | "failed" | "output_tokens">;
+
+/** 作者：long。CPA 部分通道采首字节；非流式与矛盾计时不能展示成首字延迟。 */
+export function recordTTFT(record: RequestTiming): number | null {
+  return record.stream &&
+    Number.isFinite(record.ttft_ms) &&
+    Number.isFinite(record.latency_ms) &&
+    record.ttft_ms > 0 &&
+    record.ttft_ms <= record.latency_ms
+    ? record.ttft_ms
+    : null;
+}
+
+/** 作者：long。与汇总保持同一有效样本规则；缺首字时间时不回退到端到端速度。 */
+export function recordTPS(record: RequestTiming): number | null {
+  const ttft = recordTTFT(record);
+  if (record.failed || ttft === null || !Number.isFinite(record.output_tokens) || record.output_tokens <= 0)
+    return null;
+  const generationMs = record.latency_ms - ttft;
+  return generationMs > 100 ? (record.output_tokens * 1000) / generationMs : null;
 }
 
 export type RequestProtocol = "anthropic_messages" | "openai_responses" | "openai_chat" | "openai_unknown" | "unknown";
@@ -97,11 +136,9 @@ export function toneTextClass(tone: ReturnType<typeof speedTone>): string {
   }
 }
 
-/** 按请求平均输出 token / 平均耗时折算输出速度（tokens/s）。 */
+/** 作者：long。直接使用后端与总览一致的时间加权 TPS，不再折算端到端速度。 */
 export function groupSpeed(stat: GroupStat): number | null {
-  return stat.requests > 0 && stat.output_tokens > 0 && stat.avg_latency_ms > 0
-    ? (stat.output_tokens / stat.requests / stat.avg_latency_ms) * 1000
-    : null;
+  return stat.tps_samples > 0 && stat.avg_output_tps > 0 ? stat.avg_output_tps : null;
 }
 
 export function groupMetricValue(stat: GroupStat, metric: UsageMetric, cost: number): number {
