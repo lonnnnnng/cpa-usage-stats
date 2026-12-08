@@ -52,10 +52,12 @@ Legacy `view=overview` still immediately returns all five dimensions, KPIs and t
 
 ### Display and charts
 
-The dashboard uses fixed Simplified Chinese, K/M units and USD. Light/dark colors follow the operating system. Display, language and theme switchers and their saved preferences are removed. System fonts and static message interpolation replace the embedded font, language runtime, detector and English bundle; unused UI components are removed.
+The dashboard uses fixed Simplified Chinese, K/M units and USD. When embedded in the same-origin CPA plugin page, colors follow the host theme; standalone pages follow the operating system. Display, language and theme switchers and their saved preferences are removed. System fonts and static message interpolation replace the embedded font, language runtime, detector and English bundle; unused UI components are removed.
 
 - Hourly/daily trends show token usage as bars on the left axis and request counts as a line on the right axis, with both values in the tooltip and no metric switcher.
 - Dimension rankings retain their own token/cost/request/speed/latency selector.
+
+The visual language follows CPA Management Center: Prussian blue, host theme synchronization, workbench headers, underline navigation, separate metric cards and consistent form/dialog controls. Embedded pages reserve space for the host floating header. See [DESIGN.md](DESIGN.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ### Metric definitions
 
@@ -131,7 +133,7 @@ plugins:
 ### Local packaging
 
 ```bash
-./scripts/package-release.sh 0.6.1
+./scripts/package-release.sh 0.6.2
 ```
 
 Artifacts are written to `release-dist/` with platform archives and `checksums.txt`.

@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChartColumn, KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { KeyDialog } from "@/components/KeyDialog";
-import { Logo } from "@/components/logo";
 import { OverviewSummary } from "@/components/OverviewTab";
 import { PricingSource } from "@/components/PricingSource";
 import { RecordsTab } from "@/components/RecordsTab";
@@ -206,11 +205,52 @@ export function Dashboard() {
   };
 
   return (
-    <div className="w-full max-w-none space-y-4 p-4 md:p-6">
-      <header className="flex items-center gap-3 border-b pb-4">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Logo className="size-8 shrink-0 rounded-md" />
-          <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl">{t("dashboard.title")}</h1>
+    <main className="cpa-page">
+      <header className="cpa-page-header">
+        <div className="min-w-0">
+          <h1 className="cpa-page-title">{t("dashboard.title")}</h1>
+          <p className="cpa-page-meta">{t("dashboard.description")}</p>
+        </div>
+        <div className="cpa-page-actions">
+          <Button
+            variant="default"
+            size="sm"
+            className="gap-1.5 rounded-full px-4"
+            onClick={() => void refresh().catch(() => {})}
+            disabled={!key || isFetching}
+          >
+            <RefreshCw className={cn(isFetching && "animate-spin")} />
+            {t("common.refresh")}
+          </Button>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="gap-1.5 text-muted-foreground"
+                  onClick={() => setKeyDialogOpen(true)}
+                />
+              }
+            >
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  key ? (unauthorized ? "bg-destructive" : "bg-success") : "bg-muted-foreground",
+                )}
+              />
+              <KeyRound className="size-3.5" />
+              {t("dashboard.key.action")}
+            </TooltipTrigger>
+            <TooltipContent>
+              {key
+                ? `${t("dashboard.key.status_connected")} · ${t("dashboard.key.source_label", {
+                    source: t(`dashboard.key.source.${source}`),
+                  })}`
+                : t("dashboard.key.status_missing")}
+            </TooltipContent>
+          </Tooltip>
         </div>
       </header>
 
@@ -246,25 +286,19 @@ export function Dashboard() {
         </Alert>
       )}
 
-      <Tabs value={tab} onValueChange={(value) => setTab(value as TabKey)} className="gap-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          {/*
-            窄屏下 3 个页签放不进一行：让列表换行（h-auto 覆盖基础样式的固定 h-8），
-            并给触发器一个确定高度，替代依赖父级高度的 h-[calc(100%-1px)]。
-          */}
-          <TabsList className="flex-wrap group-data-horizontal/tabs:h-auto">
-            <TabsTrigger value="overview" className="h-6.5">
-              {t("dashboard.tabs.overview")}
-            </TabsTrigger>
-            <TabsTrigger value="records" className="h-6.5">
-              {t("dashboard.tabs.records")}
-            </TabsTrigger>
-            <TabsTrigger value="storage" className="h-6.5">
-              {t("dashboard.tabs.storage")}
-            </TabsTrigger>
-          </TabsList>
-          <div className="flex flex-wrap items-center gap-2 sm:flex-1 sm:justify-center">
-            {/* 作者：long。把全局查询控制放在主页签行，避免占用标题栏并保持内容上下文一致。 */}
+      <Tabs value={tab} onValueChange={(value) => setTab(value as TabKey)} className="gap-5">
+        <TabsList
+          variant="line"
+          aria-label={t("dashboard.navigation")}
+          className="w-full justify-start border-b group-data-horizontal/tabs:h-11"
+        >
+          <TabsTrigger value="overview">{t("dashboard.tabs.overview")}</TabsTrigger>
+          <TabsTrigger value="records">{t("dashboard.tabs.records")}</TabsTrigger>
+          <TabsTrigger value="storage">{t("dashboard.tabs.storage")}</TabsTrigger>
+        </TabsList>
+        <div className="cpa-toolbar">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* 作者：long。时间筛选独立于主页签，视觉层级与 CPA 工作台保持一致。 */}
             <Tabs
               value={range}
               onValueChange={(value) => {
@@ -276,7 +310,7 @@ export function Dashboard() {
             >
               <TabsList aria-label={t("dashboard.range.label")}>
                 {RANGE_OPTIONS.map((value) => (
-                  <TabsTrigger key={value} value={value} className="h-6.5">
+                  <TabsTrigger key={value} value={value} className="h-8 px-3">
                     {t(`dashboard.range.${value}`)}
                   </TabsTrigger>
                 ))}
@@ -288,7 +322,7 @@ export function Dashboard() {
               value={autoRefresh}
               onValueChange={(value) => setAutoRefresh(String(value))}
             >
-              <SelectTrigger size="sm" className="w-32" aria-label={t("dashboard.auto_refresh.label")}>
+              <SelectTrigger size="sm" className="w-36" aria-label={t("dashboard.auto_refresh.label")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -299,46 +333,6 @@ export function Dashboard() {
                 ))}
               </SelectContent>
             </Select>
-
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => void refresh().catch(() => {})}
-              disabled={!key || isFetching}
-            >
-              <RefreshCw className={cn(isFetching && "animate-spin")} />
-              {t("common.refresh")}
-            </Button>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="gap-1.5 text-muted-foreground"
-                    onClick={() => setKeyDialogOpen(true)}
-                  />
-                }
-              >
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    key ? (unauthorized ? "bg-destructive" : "bg-success") : "bg-muted-foreground",
-                  )}
-                />
-                <KeyRound className="size-3.5" />
-                {t("dashboard.key.action")}
-              </TooltipTrigger>
-              <TooltipContent>
-                {key
-                  ? `${t("dashboard.key.status_connected")} · ${t("dashboard.key.source_label", {
-                      source: t(`dashboard.key.source.${source}`),
-                    })}`
-                  : t("dashboard.key.status_missing")}
-              </TooltipContent>
-            </Tooltip>
           </div>
           <PricingSource pricing={pricing} />
         </div>
@@ -417,6 +411,6 @@ export function Dashboard() {
           setKeyDialogOpen(false);
         }}
       />
-    </div>
+    </main>
   );
 }

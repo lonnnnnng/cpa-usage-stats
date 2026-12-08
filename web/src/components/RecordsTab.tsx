@@ -39,6 +39,7 @@ import {
   recordLatencyTone,
   recordTPS,
   recordTTFT,
+  speedTone,
   toneTextClass,
 } from "@/lib/metrics";
 import { type RecordCost, recordCost } from "@/lib/pricing";
@@ -86,12 +87,14 @@ function FilterSelect({
   onChange,
   options,
   allLabel,
+  label,
   className,
 }: {
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   allLabel: string;
+  label: string;
   className?: string;
 }) {
   const hasSelected = Boolean(value) && value !== ALL_VALUE && !options.some((o) => o.value === value);
@@ -108,7 +111,10 @@ function FilterSelect({
         }
       }}
     >
-      <SelectTrigger className={className}>
+      <SelectTrigger
+        aria-label={`${label}：${items.find((item) => item.value === (value || ALL_VALUE))?.label ?? value}`}
+        className={className}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -137,7 +143,7 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<div className="cursor-help" />}>
-        <div className="font-semibold">{formatCost(cost.cost)}</div>
+        <div className="font-semibold text-[var(--metric-cost)]">{formatCost(cost.cost)}</div>
         <div className="text-xs text-muted-foreground">
           {formatUnitPrice(cost.match.price.input)} / {formatUnitPrice(cost.match.price.output)}
         </div>
@@ -239,22 +245,52 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
   ];
 
   // Token与费用压成一行 KV，与上面的元信息用一条分隔线区分
-  const tokenItems: { label: string; value: string; emphasis?: boolean }[] = [
-    { label: t("records.detail.token_input"), value: formatNumber(record.input_tokens) },
-    { label: t("records.detail.token_output"), value: formatNumber(record.output_tokens) },
+  const tokenItems: { label: string; value: string; emphasis?: boolean; color?: string }[] = [
+    { label: t("records.detail.token_input"), color: "var(--metric-input)", value: formatNumber(record.input_tokens) },
+    {
+      label: t("records.detail.token_output"),
+      color: "var(--metric-output)",
+      value: formatNumber(record.output_tokens),
+    },
     ...(record.reasoning_tokens > 0
-      ? [{ label: t("records.detail.token_reasoning"), value: formatNumber(record.reasoning_tokens) }]
+      ? [
+          {
+            label: t("records.detail.token_reasoning"),
+            color: "var(--metric-reasoning)",
+            value: formatNumber(record.reasoning_tokens),
+          },
+        ]
       : []),
-    ...(cacheRead > 0 ? [{ label: t("records.detail.token_cache_read"), value: formatNumber(cacheRead) }] : []),
+    ...(cacheRead > 0
+      ? [{ label: t("records.detail.token_cache_read"), color: "var(--metric-cache)", value: formatNumber(cacheRead) }]
+      : []),
     ...(record.cache_creation_tokens > 0
-      ? [{ label: t("records.detail.token_cache_write"), value: formatNumber(record.cache_creation_tokens) }]
+      ? [
+          {
+            label: t("records.detail.token_cache_write"),
+            color: "var(--metric-write)",
+            value: formatNumber(record.cache_creation_tokens),
+          },
+        ]
       : []),
     // 作者：long。显式零值也展示，只有上游未提供的细分才隐藏，避免混淆未知与零消耗。
     ...(record.cache_creation_5m_tokens != null
-      ? [{ label: t("records.detail.token_cache_write_5m"), value: formatNumber(record.cache_creation_5m_tokens) }]
+      ? [
+          {
+            label: t("records.detail.token_cache_write_5m"),
+            color: "var(--metric-write)",
+            value: formatNumber(record.cache_creation_5m_tokens),
+          },
+        ]
       : []),
     ...(record.cache_creation_1h_tokens != null
-      ? [{ label: t("records.detail.token_cache_write_1h"), value: formatNumber(record.cache_creation_1h_tokens) }]
+      ? [
+          {
+            label: t("records.detail.token_cache_write_1h"),
+            color: "var(--metric-write)",
+            value: formatNumber(record.cache_creation_1h_tokens),
+          },
+        ]
       : []),
     ...(record.text_input_tokens != null
       ? [{ label: t("records.detail.token_text_input"), value: formatNumber(record.text_input_tokens) }]
@@ -290,10 +326,31 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
       ? [{ label: t("records.detail.token_audio_output"), value: formatNumber(record.audio_output_tokens) }]
       : []),
     ...(cacheRate !== null
-      ? [{ label: t("records.detail.token_cache_rate"), value: `${cacheRate.toFixed(1)}%`, emphasis: true }]
+      ? [
+          {
+            label: t("records.detail.token_cache_rate"),
+            color: "var(--metric-cache)",
+            value: `${cacheRate.toFixed(1)}%`,
+            emphasis: true,
+          },
+        ]
       : []),
-    { label: t("records.detail.token_total"), value: formatNumber(record.total_tokens), emphasis: true },
-    ...(cost ? [{ label: t("records.detail.estimate_label"), value: formatCost(cost.cost), emphasis: true }] : []),
+    {
+      label: t("records.detail.token_total"),
+      color: "var(--metric-total)",
+      value: formatNumber(record.total_tokens),
+      emphasis: true,
+    },
+    ...(cost
+      ? [
+          {
+            label: t("records.detail.estimate_label"),
+            color: "var(--metric-cost)",
+            value: formatCost(cost.cost),
+            emphasis: true,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -305,7 +362,10 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
             {tokenItems.map((item) => (
               <span key={item.label} className="inline-flex items-baseline gap-1 text-xs">
                 <span className="text-muted-foreground">{item.label}</span>
-                <span className={cn("font-mono tabular-nums", item.emphasis && "font-semibold text-primary")}>
+                <span
+                  className={cn("font-mono tabular-nums", item.emphasis && "font-semibold")}
+                  style={{ color: item.color }}
+                >
                   {item.value}
                 </span>
               </span>
@@ -483,7 +543,7 @@ export function RecordsTab({
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <CardTitle className="flex items-center gap-2 text-sm">
+            <CardTitle className="cpa-section-title flex items-center gap-2">
               <Layers className="size-4 text-muted-foreground" />
               {t("records.title")}
             </CardTitle>
@@ -497,7 +557,7 @@ export function RecordsTab({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <div className="cpa-record-filters">
           <div className="relative">
             <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -512,6 +572,7 @@ export function RecordsTab({
           <FilterSelect
             value={filters.model}
             onChange={(value) => setFilter({ model: value })}
+            label={t("records.filter.model_label")}
             allLabel={t("records.filter.model_all")}
             options={options.models.map((model) => ({ value: model, label: model }))}
             className="w-full"
@@ -520,6 +581,7 @@ export function RecordsTab({
           <FilterSelect
             value={filters.provider}
             onChange={(value) => setFilter({ provider: value })}
+            label={t("records.filter.provider_label")}
             allLabel={t("records.filter.provider_all")}
             options={options.providers.map((provider) => ({ value: provider, label: provider }))}
             className="w-full"
@@ -528,6 +590,7 @@ export function RecordsTab({
           <FilterSelect
             value={filters.apiKey}
             onChange={(value) => setFilter({ apiKey: value })}
+            label={t("records.filter.key_label")}
             allLabel={t("records.filter.key_all")}
             options={options.api_keys.map((key) => ({ value: key, label: maskApiKey(key) }))}
             className="w-full"
@@ -536,6 +599,7 @@ export function RecordsTab({
           <FilterSelect
             value={filters.authId}
             onChange={(value) => setFilter({ authId: value })}
+            label={t("records.filter.auth_label")}
             allLabel={t("records.filter.auth_all")}
             options={options.auths.map((auth) => ({ value: auth, label: auth }))}
             className="w-full"
@@ -544,6 +608,7 @@ export function RecordsTab({
           <FilterSelect
             value={filters.status === "all" ? "" : filters.status}
             onChange={(value) => setFilter({ status: (value || "all") as RecordsFilters["status"] })}
+            label={t("records.filter.status_label")}
             allLabel={t("records.filter.status_all")}
             options={[
               { value: "success", label: t("records.filter.status_success") },
@@ -814,11 +879,8 @@ function RecordRows({
               {formatDateTimeFull(record.requested_at)}
             </div>
             <Badge
-              variant={record.failed ? "destructive" : "secondary"}
-              className={cn(
-                "w-fit max-w-full truncate border text-[11px] font-normal",
-                !record.failed && "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-              )}
+              variant={record.failed ? "destructive" : "success"}
+              className="w-fit max-w-full truncate border text-[11px] font-normal"
               title={String(record.status_code || (record.failed ? 500 : 200))}
             >
               {record.failed ? t("records.row.status_failed") : t("records.row.status_success")}
@@ -852,35 +914,37 @@ function RecordRows({
               icon={ArrowDownToLine}
               label={t("records.row.token_input")}
               value={record.input_tokens}
-              className="text-sky-600 dark:text-sky-400"
+              className="text-[var(--metric-input)]"
               formatNumber={formatNumber}
             />
             <TokenMetric
               icon={ArrowUpFromLine}
               label={t("records.row.token_output")}
               value={record.output_tokens}
-              className="text-violet-600 dark:text-violet-400"
+              className="text-[var(--metric-output)]"
               formatNumber={formatNumber}
             />
             <TokenMetric
               icon={Database}
               label={t("records.row.token_cache")}
               value={cacheRead}
-              className="text-amber-600 dark:text-amber-400"
+              className="text-[var(--metric-cache)]"
               formatNumber={formatNumber}
             />
             <TokenMetric
               icon={Sigma}
               label={t("records.row.token_total")}
               value={record.total_tokens}
-              className="font-semibold text-foreground"
+              className="font-semibold text-[var(--metric-total)]"
               formatNumber={formatNumber}
             />
           </div>
         </TableCell>
         <TableCell className="w-32 py-3 text-right font-mono text-xs tabular-nums">
           <div className="space-y-1">
-            <div>{cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}</div>
+            <div className={cacheRate === null ? "text-muted-foreground" : "font-medium text-[var(--metric-cache)]"}>
+              {cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}
+            </div>
             <Badge variant="outline" className="max-w-full truncate text-[10px] font-normal" title={protocolLabel}>
               {protocolLabel}
             </Badge>
@@ -907,7 +971,9 @@ function RecordRows({
             </div>
             <div className="flex items-center justify-end gap-1 text-muted-foreground" title={t("metrics.tps_hint")}>
               <span>{t("records.row.tps")}</span>
-              <span>{throughput ? t("records.row.throughput", { value: throughput }) : "—"}</span>
+              <span className={toneTextClass(speedTone(throughput === null ? null : Number(throughput)))}>
+                {throughput ? t("records.row.throughput", { value: throughput }) : "—"}
+              </span>
             </div>
           </div>
         </TableCell>

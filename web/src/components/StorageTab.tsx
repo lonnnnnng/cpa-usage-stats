@@ -22,7 +22,7 @@ import type { StorageCleanupRange, StorageStats } from "@/types";
 
 function StatCell({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="bg-card p-4">
+    <div className="rounded-xl border bg-card p-4">
       <div className="truncate text-xs text-muted-foreground">{label}</div>
       <div className="mt-1.5 truncate font-mono text-lg font-semibold tabular-nums">{value}</div>
       {hint && <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>}
@@ -121,7 +121,7 @@ export function StorageTab({
         <CardHeader className="gap-2">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <CardTitle className="flex items-center gap-2 text-sm">
+              <CardTitle className="cpa-section-title flex items-center gap-2">
                 <Database className="size-4 text-muted-foreground" />
                 {t("storage.title")}
               </CardTitle>
@@ -164,8 +164,8 @@ export function StorageTab({
             </div>
           ) : (
             <>
-              <div className="overflow-hidden rounded-lg bg-border ring-1 ring-foreground/10">
-                <div className="grid gap-px sm:grid-cols-2 lg:grid-cols-4">
+              <div className="min-w-0">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <StatCell label={t("storage.total_size")} value={formatBytes(data.total_size_bytes)} />
                   <StatCell label={t("storage.db_size")} value={formatBytes(data.db_size_bytes)} />
                   <StatCell

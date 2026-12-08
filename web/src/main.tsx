@@ -4,7 +4,12 @@ import { createRoot } from "react-dom/client";
 import { App } from "@/App";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { initializeAppearance } from "@/lib/host-appearance";
 import "./index.css";
+
+// 作者：long。在首次渲染前应用宿主主题，避免 iframe 初始白屏与宿主深色闪烁。
+const disposeAppearance = initializeAppearance();
+if (import.meta.hot) import.meta.hot.dispose(disposeAppearance);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root element");

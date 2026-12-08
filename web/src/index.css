@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* 作者：long。只保留弹窗、菜单与页签仍使用的状态变体，避免为基础样式引入整套生成器。 */
 @custom-variant data-open {
   &:where([data-state="open"]),
@@ -45,7 +47,7 @@
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -54,6 +56,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-solid: var(--primary-solid);
+  --color-primary-hover: var(--primary-hover);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -75,119 +79,326 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
 }
 
+/* 作者：long。颜色沿用 CPA Management Center 的普鲁士蓝主题；原许可见 THIRD_PARTY_NOTICES.md。 */
 :root {
-  color-scheme: light dark;
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  /* 语义状态色。亮色下取深一档，既能当文字（对白底 ≥5.1:1）也能当进度条填充；
-     foreground 对 token 自身 ≥4.9:1 */
-  --success: oklch(0.52 0.15 152);
-  --success-foreground: oklch(0.985 0 0);
-  --warning: oklch(0.55 0.16 60);
-  --warning-foreground: oklch(0.985 0 0);
-  --info: oklch(0.53 0.14 240);
-  --info-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  color-scheme: light;
+  --radius: 12px;
+  --background: #ffffff;
+  --foreground: #16161a;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --primary: #0e3f66;
+  --primary-solid: #0e3f66;
+  --primary-hover: #15507f;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #4d4c52;
+  --muted: #f5f5f5;
+  --muted-foreground: #6a6970;
+  --accent: #efefef;
+  --accent-foreground: var(--foreground);
+  --destructive: #c43a2c;
+  --success: #1b7d52;
+  --success-badge-text: #165f3f;
+  --failure-badge-text: #9e2e22;
+  --success-foreground: #ffffff;
+  --warning: #b45309;
+  --warning-foreground: #ffffff;
+  --info: var(--primary);
+  --info-foreground: #ffffff;
+  --border: #e6e6e6;
+  --input: #d9d9d9;
+  --ring: var(--primary);
+  --chart-1: #81a9c5;
+  --chart-2: #0e3f66;
+  --chart-3: #6190b2;
+  --chart-4: #416f93;
+  --chart-5: #245477;
+  --metric-requests: #0e3f66;
+  --metric-total: #1d4ed8;
+  --metric-input: #0369a1;
+  --metric-output: #6d28d9;
+  --metric-reasoning: #a16207;
+  --metric-cost: #a16207;
+  --metric-cache: #0f766e;
+  --metric-write: #c2410c;
+  --surface-shadow: 0 1px 2px rgb(22 22 26 / 5%);
+  --floating-shadow: 0 12px 28px rgb(22 22 26 / 12%);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-/* 作者：long。默认主题继续跟随系统，通过CSS媒体查询适配，取消JS主题状态与持久化。 */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    /* 暗色下取亮一档，前景色反过来用近黑：token 对深底 ≥8.2:1，foreground 对 token 同样 ≥8.2:1 */
-    --success: oklch(0.78 0.16 155);
-    --success-foreground: oklch(0.205 0 0);
-    --warning: oklch(0.83 0.17 80);
-    --warning-foreground: oklch(0.205 0 0);
-    --info: oklch(0.75 0.15 235);
-    --info-foreground: oklch(0.205 0 0);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.809 0.105 251.813);
-    --chart-2: oklch(0.623 0.214 259.815);
-    --chart-3: oklch(0.546 0.245 262.881);
-    --chart-4: oklch(0.488 0.243 264.376);
-    --chart-5: oklch(0.424 0.199 265.638);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
-  }
+:root[data-theme="light"] {
+  --background: #efece5;
+  --card: #fbfaf6;
+  --secondary: #e9e6de;
+  --muted: #e9e6de;
+  --accent: #e3dfd6;
+  --border: #e0dcd2;
+  --input: #cdc8bc;
 }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #151412;
+  --foreground: #eeeef2;
+  --card: #16171b;
+  --popover: #1f2026;
+  --primary: #5fa8de;
+  --primary-solid: #1d5f8f;
+  --primary-hover: #246ea4;
+  --primary-foreground: #f1f7fc;
+  --secondary: #1f2025;
+  --secondary-foreground: #adaeb8;
+  --muted: #1f2025;
+  --muted-foreground: #858794;
+  --accent: #26272e;
+  --destructive: #ee6a58;
+  --success: #3fb67f;
+  --success-badge-text: #73d0a4;
+  --failure-badge-text: #f59a8c;
+  --warning: #eda93a;
+  --border: #2a2b32;
+  --input: #383a44;
+  --chart-1: #416f93;
+  --chart-2: #7bbbe8;
+  --chart-3: #6190b2;
+  --chart-4: #81a9c5;
+  --chart-5: #9ccbee;
+  --metric-requests: #7bbbe8;
+  --metric-total: #93b4ff;
+  --metric-input: #7dd3fc;
+  --metric-output: #c4b5fd;
+  --metric-reasoning: #fcd34d;
+  --metric-cost: #fcd34d;
+  --metric-cache: #5eead4;
+  --metric-write: #fdba74;
+  --surface-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  --floating-shadow: 0 14px 32px rgb(0 0 0 / 50%);
+}
+
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring/30;
   }
   body {
     @apply bg-background text-foreground;
+    margin: 0;
+    font-size: 14px;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
     cursor: pointer;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--background);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--input);
+    border-radius: 999px;
+  }
+}
+
+@layer components {
+  .cpa-page {
+    width: 100%;
+    min-width: 0;
+    max-width: 1600px;
+    margin: 0 auto;
+    padding: 32px clamp(20px, 3vw, 48px) 32px;
+  }
+  .cpa-page > * + * {
+    margin-top: 24px;
+  }
+  /* 作者：long。宿主浮动顶栏不会为 iframe 留白，仅在已识别的嵌入场景避让。 */
+  :root[data-cpa-embedded] .cpa-page {
+    padding-top: 70px;
+  }
+  .cpa-page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 24px;
+    flex-wrap: wrap;
+  }
+  .cpa-page-title {
+    margin: 0;
+    font-size: clamp(26px, 3.2vw, 30px);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  .cpa-page-meta {
+    margin-top: 8px;
+    font-size: 13px;
+    color: var(--secondary-foreground);
+  }
+  .cpa-page-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cpa-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    flex-wrap: wrap;
+  }
+  .cpa-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .cpa-metric {
+    --metric-color: var(--primary);
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  /* 作者：long。同一种指标在概览与明细共享色彩；同时保留名称和图标，不依赖颜色识别。 */
+  .cpa-metric[data-metric="requests"] {
+    --metric-color: var(--metric-requests);
+  }
+  .cpa-metric[data-metric="tokens"] {
+    --metric-color: var(--metric-total);
+  }
+  .cpa-metric[data-metric="input"] {
+    --metric-color: var(--metric-input);
+  }
+  .cpa-metric[data-metric="output"] {
+    --metric-color: var(--metric-output);
+  }
+  .cpa-metric[data-metric="reasoning"] {
+    --metric-color: var(--metric-reasoning);
+  }
+  .cpa-metric[data-metric="cost"] {
+    --metric-color: var(--metric-cost);
+  }
+  .cpa-metric[data-metric="cache"],
+  .cpa-metric[data-metric="cache_read"] {
+    --metric-color: var(--metric-cache);
+  }
+  .cpa-metric[data-metric="cache_write"] {
+    --metric-color: var(--metric-write);
+  }
+  .cpa-metric::before {
+    content: "";
+    width: 28px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--metric-color);
+    margin-bottom: 8px;
+  }
+  .cpa-metric-label > span:first-child {
+    color: var(--metric-color);
+  }
+  .cpa-metric-label {
+    min-height: 24px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--secondary-foreground);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .cpa-metric-value {
+    color: var(--metric-color);
+    margin-top: 12px;
+    font-family: var(--font-mono);
+    font-size: clamp(22px, 2vw, 28px);
+    line-height: 1.15;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .cpa-metric-note {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .cpa-record-filters {
+    display: grid;
+    grid-template-columns: minmax(220px, 1.6fr) repeat(5, minmax(120px, 1fr));
+    gap: 10px;
+  }
+  .cpa-section-title {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .cpa-table-scroll {
+    scrollbar-gutter: stable;
+  }
+  .cpa-table-scroll:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
+  @media (max-width: 1199px) {
+    .cpa-metrics {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .cpa-record-filters {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 767px) {
+    .cpa-page {
+      padding: 24px 16px;
+    }
+    :root[data-cpa-embedded] .cpa-page {
+      padding-top: 90px;
+    }
+    .cpa-page-header {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+    .cpa-metrics,
+    .cpa-record-filters {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .cpa-metric {
+      padding: 16px;
+    }
+    .cpa-metric-value {
+      font-size: clamp(18px, 5vw, 22px);
+    }
+  }
+  @media (max-width: 359px) {
+    .cpa-metrics,
+    .cpa-record-filters {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 }

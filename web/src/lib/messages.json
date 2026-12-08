@@ -9,7 +9,7 @@
   },
   "dashboard": {
     "snapshot_at": "统计更新于 {{time}}",
-    "title": "CLIProxyAPI 用量统计",
+    "title": "用量统计",
     "range": {
       "today": "今日",
       "yesterday": "昨天",
@@ -55,7 +55,9 @@
         "center": "管理中心"
       },
       "source_label": "来源：{{source}}"
-    }
+    },
+    "description": "查看请求与 Token 用量，追踪每次调用的表现。",
+    "navigation": "用量统计导航"
   },
   "overview": {
     "kpi": {
@@ -164,7 +166,12 @@
       "status_success": "执行成功",
       "status_failed": "执行失败",
       "auth_all": "全部凭据",
-      "session_placeholder": "会话 ID"
+      "session_placeholder": "会话 ID",
+      "model_label": "模型",
+      "provider_label": "提供商",
+      "key_label": "客户端 Key",
+      "auth_label": "凭据",
+      "status_label": "执行结果"
     },
     "th": {
       "time": "时间",
