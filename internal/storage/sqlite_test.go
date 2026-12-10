@@ -472,7 +472,7 @@ func TestSummaryDerivedMetrics(t *testing.T) {
 	defer store.Close()
 
 	now := time.Now()
-	latencies := []time.Duration{100, 200, 300, 400, 500}
+	latencies := []time.Duration{100, 200, 300, 3200, 3500}
 	records := make([]model.UsageRecord, 0, len(latencies))
 	for i, latency := range latencies {
 		records = append(records, model.UsageRecord{
@@ -537,9 +537,9 @@ func TestSummaryDerivedMetrics(t *testing.T) {
 	if summary.StreamRequests != 5 {
 		t.Errorf("stream requests = %d, want 5", summary.StreamRequests)
 	}
-	// 作者：long。50ms 短窗不参与，余下 800 Token / 1200ms 按时间加权。
-	if want := 800.0 * 1000 / 1200; math.Abs(summary.AvgOutputTps-want) > 1e-9 || summary.TPSSamples != 4 {
-		t.Errorf("avg output tps = %v (%d samples), want %v (4 samples)", summary.AvgOutputTps, summary.TPSSamples, want)
+	// 作者：long。前三条生成窗口不足三秒不参与，后两条按 400 Token / 6600ms 加权。
+	if want := 400.0 * 1000 / 6600; math.Abs(summary.AvgOutputTps-want) > 1e-9 || summary.TPSSamples != 2 {
+		t.Errorf("avg output tps = %v (%d samples), want %v (2 samples)", summary.AvgOutputTps, summary.TPSSamples, want)
 	}
 
 	if len(summary.Auths) != 2 {

@@ -37,17 +37,17 @@ test("protocol labels expose provider family without inventing an inbound path",
   assert.equal(classifyRequestProtocol("openai"), "openai_unknown");
 });
 
-// 作者：long。与后端相同的边界样本保证明细不会悄悄回退到端到端 TPS。
-test("record timing excludes absent, non-streaming, failed and short-window TPS", () => {
-  const record = { stream: true, failed: false, latency_ms: 1100, ttft_ms: 100, output_tokens: 100 };
+// 作者：long。明细在 2999ms 排除、3000ms 纳入，确保与后端汇总使用同一边界。
+test("record timing requires a three-second streaming TPS window", () => {
+  const record = { stream: true, failed: false, latency_ms: 3100, ttft_ms: 100, output_tokens: 100 };
   assert.equal(recordTTFT(record), 100);
-  assert.equal(recordTPS(record), 100);
+  assert.equal(recordTPS(record), 100_000 / 3000);
   for (const override of [
     { stream: false },
     { failed: true },
     { ttft_ms: 0 },
     { ttft_ms: -1 },
-    { ttft_ms: 1200 },
+    { ttft_ms: 3200 },
     { latency_ms: 200 },
     { latency_ms: 100 },
     { latency_ms: NaN },
@@ -55,8 +55,10 @@ test("record timing excludes absent, non-streaming, failed and short-window TPS"
   ]) {
     assert.equal(recordTPS({ ...record, ...override }), null);
   }
+  assert.equal(recordTPS({ ...record, latency_ms: 3099 }), null);
+  assert.equal(recordTPS({ ...record, latency_ms: 3101 }), 100_000 / 3001);
   assert.equal(recordTTFT({ ...record, stream: false }), null);
-  assert.equal(recordTTFT({ ...record, ttft_ms: 1200 }), null);
+  assert.equal(recordTTFT({ ...record, ttft_ms: 3200 }), null);
   assert.equal(recordTTFT({ ...record, failed: true }), 100);
   assert.equal(groupSpeed({ tps_samples: 2, avg_output_tps: 200 / 11 } as Parameters<typeof groupSpeed>[0]), 200 / 11);
   assert.equal(groupSpeed({ tps_samples: 0, avg_output_tps: 0 } as Parameters<typeof groupSpeed>[0]), null);

@@ -8,6 +8,9 @@ import (
 	"cpa-usage-stats/internal/model"
 )
 
+// 作者：long。短于三秒的生成窗口容易被缓冲与首字计时误差放大，不纳入 TPS 估算。
+const minimumTPSGenerationWindowMs int64 = 3000
+
 type summaryTotals struct {
 	requests, failed, tokens, input, output, reasoning, cached, read, creation int64
 	latency, latencyCount, ttft, streams, ttftCount, tpsCount, prompt          int64
@@ -48,9 +51,9 @@ func (a *summaryTotals) add(r *summaryRow) {
 			a.ttft += r.ttft
 			a.ttftCount++
 		}
-		// 作者：long。仅估算成功流式请求；小于等于 100ms 的差值易被缓冲和毫秒精度放大。
+		// 作者：long。仅估算成功流式请求；不足三秒的窗口不稳定，避免短调用把速度估值拉高。
 		// 按时间加权，避免大量极短请求的瞬时比率主导总览；明细采用相同样本规则。
-		if r.failed == 0 && r.ttft > 0 && r.latency-r.ttft > 100 && r.output > 0 {
+		if r.failed == 0 && r.ttft > 0 && r.latency-r.ttft >= minimumTPSGenerationWindowMs && r.output > 0 {
 			a.tpsTokens += r.output
 			a.generationMs += r.latency - r.ttft
 			a.tpsCount++

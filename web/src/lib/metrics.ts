@@ -86,6 +86,9 @@ export function effectiveCacheRead(
 
 type RequestTiming = Pick<StoredRecord, "latency_ms" | "ttft_ms" | "stream" | "failed" | "output_tokens">;
 
+// 作者：long。短于三秒的明细容易受缓冲和毫秒计时误差影响，与后端汇总保持同一门槛。
+const MIN_TPS_GENERATION_WINDOW_MS = 3000;
+
 /** 作者：long。CPA 部分通道采首字节；非流式与矛盾计时不能展示成首字延迟。 */
 export function recordTTFT(record: RequestTiming): number | null {
   return record.stream &&
@@ -97,13 +100,13 @@ export function recordTTFT(record: RequestTiming): number | null {
     : null;
 }
 
-/** 作者：long。与汇总保持同一有效样本规则；缺首字时间时不回退到端到端速度。 */
+/** 作者：long。只展示至少三秒的成功流式估值；缺首字时间时不回退到端到端速度。 */
 export function recordTPS(record: RequestTiming): number | null {
   const ttft = recordTTFT(record);
   if (record.failed || ttft === null || !Number.isFinite(record.output_tokens) || record.output_tokens <= 0)
     return null;
   const generationMs = record.latency_ms - ttft;
-  return generationMs > 100 ? (record.output_tokens * 1000) / generationMs : null;
+  return generationMs >= MIN_TPS_GENERATION_WINDOW_MS ? (record.output_tokens * 1000) / generationMs : null;
 }
 
 export type RequestProtocol = "anthropic_messages" | "openai_responses" | "openai_chat" | "openai_unknown" | "unknown";

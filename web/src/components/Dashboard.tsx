@@ -206,54 +206,6 @@ export function Dashboard() {
 
   return (
     <main className="cpa-page">
-      <header className="cpa-page-header">
-        <div className="min-w-0">
-          <h1 className="cpa-page-title">{t("dashboard.title")}</h1>
-          <p className="cpa-page-meta">{t("dashboard.description")}</p>
-        </div>
-        <div className="cpa-page-actions">
-          <Button
-            variant="default"
-            size="sm"
-            className="gap-1.5 rounded-full px-4"
-            onClick={() => void refresh().catch(() => {})}
-            disabled={!key || isFetching}
-          >
-            <RefreshCw className={cn(isFetching && "animate-spin")} />
-            {t("common.refresh")}
-          </Button>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="gap-1.5 text-muted-foreground"
-                  onClick={() => setKeyDialogOpen(true)}
-                />
-              }
-            >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  key ? (unauthorized ? "bg-destructive" : "bg-success") : "bg-muted-foreground",
-                )}
-              />
-              <KeyRound className="size-3.5" />
-              {t("dashboard.key.action")}
-            </TooltipTrigger>
-            <TooltipContent>
-              {key
-                ? `${t("dashboard.key.status_connected")} · ${t("dashboard.key.source_label", {
-                    source: t(`dashboard.key.source.${source}`),
-                  })}`
-                : t("dashboard.key.status_missing")}
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      </header>
-
       {unauthorized && (
         <Alert variant="destructive">
           <AlertTriangle />
@@ -334,7 +286,48 @@ export function Dashboard() {
               </SelectContent>
             </Select>
           </div>
-          <PricingSource pricing={pricing} />
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              className="gap-1.5 rounded-full px-4"
+              onClick={() => void refresh().catch(() => {})}
+              disabled={!key || isFetching}
+            >
+              <RefreshCw className={cn(isFetching && "animate-spin")} />
+              {t("common.refresh")}
+            </Button>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5 text-muted-foreground"
+                    onClick={() => setKeyDialogOpen(true)}
+                  />
+                }
+              >
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    key ? (unauthorized ? "bg-destructive" : "bg-success") : "bg-muted-foreground",
+                  )}
+                />
+                <KeyRound className="size-3.5" />
+                {t("dashboard.key.action")}
+              </TooltipTrigger>
+              <TooltipContent>
+                {key
+                  ? `${t("dashboard.key.status_connected")} · ${t("dashboard.key.source_label", {
+                      source: t(`dashboard.key.source.${source}`),
+                    })}`
+                  : t("dashboard.key.status_missing")}
+              </TooltipContent>
+            </Tooltip>
+            <PricingSource pricing={pricing} />
+          </div>
         </div>
 
         <TabsContent value="overview" className="space-y-4">

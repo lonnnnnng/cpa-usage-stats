@@ -16,15 +16,18 @@ func TestTimingMetricsUseValidSamplesAndWeightedTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// 作者：long。覆盖极短窗口、失败、非流式、缺值和逆序计时；已知的两条有效 TPS 是 100 与 10。
+	// 作者：long。覆盖 2999/3000/3001ms 边界及失败、非流式、缺值和逆序计时；汇总只纳入至少三秒窗口。
 	cases := []struct {
 		latency, ttft, output int64
 		stream, failed        bool
 	}{
-		{1100, 100, 100, true, false},
+		{4100, 100, 100, true, false},
 		{10100, 100, 100, true, false},
 		{101, 100, 10000, true, false},
 		{200, 100, 10000, true, false},
+		{3099, 100, 100, true, false},
+		{3100, 100, 100, true, false},
+		{3101, 100, 100, true, false},
 		{2100, 100, 500, true, true},
 		{1100, 100, 500, false, false},
 		{1100, 0, 500, true, false},
@@ -40,16 +43,16 @@ func TestTimingMetricsUseValidSamplesAndWeightedTPS(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantTPS := 200.0 * 1000 / 11000
+	wantTPS := 400.0 * 1000 / 20001
 	for _, overview := range []bool{false, true} {
 		v, err := s.summary(model.UsageFilter{}, true, overview)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.TotalRequests != 12 || v.FailedRequests != 3 || v.LatencySamples != 10 || v.TTFTSamples != 7 || v.TPSSamples != 2 {
+		if v.TotalRequests != 15 || v.FailedRequests != 3 || v.LatencySamples != 13 || v.TTFTSamples != 10 || v.TPSSamples != 4 {
 			t.Fatalf("unexpected samples: %+v", v)
 		}
-		if math.Abs(v.AvgLatencyMs-1710.1) > 1e-9 || v.AvgTTFTMs != 100 || math.Abs(v.AvgOutputTps-wantTPS) > 1e-9 {
+		if math.Abs(v.AvgLatencyMs-(29401.0/13)) > 1e-9 || v.AvgTTFTMs != 100 || math.Abs(v.AvgOutputTps-wantTPS) > 1e-9 {
 			t.Fatalf("latency/TTFT/TPS = %v/%v/%v", v.AvgLatencyMs, v.AvgTTFTMs, v.AvgOutputTps)
 		}
 		if v.P50LatencyMs != 1100 || v.P95LatencyMs != 10100 || v.P99LatencyMs != 10100 {
@@ -57,12 +60,12 @@ func TestTimingMetricsUseValidSamplesAndWeightedTPS(t *testing.T) {
 		}
 		for _, groups := range [][]model.GroupStat{v.Models, v.Providers, v.APIKeys, v.Auths, v.Sessions, v.Traces, v.Selections} {
 			for _, g := range groups {
-				if g.TPSSamples != 2 || math.Abs(g.AvgOutputTps-wantTPS) > 1e-9 || math.Abs(g.AvgLatencyMs-1710.1) > 1e-9 || g.AvgTtftMs != 100 {
+				if g.TPSSamples != 4 || math.Abs(g.AvgOutputTps-wantTPS) > 1e-9 || math.Abs(g.AvgLatencyMs-(29401.0/13)) > 1e-9 || g.AvgTtftMs != 100 {
 					t.Fatalf("group differs: %+v", g)
 				}
 			}
 		}
-		if len(v.Trend) != 1 || math.Abs(v.Trend[0].AvgLatencyMs-1710.1) > 1e-9 {
+		if len(v.Trend) != 1 || math.Abs(v.Trend[0].AvgLatencyMs-(29401.0/13)) > 1e-9 {
 			t.Fatalf("trend: %+v", v.Trend)
 		}
 	}

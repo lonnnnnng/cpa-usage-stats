@@ -215,41 +215,17 @@
   .cpa-page {
     width: 100%;
     min-width: 0;
-    max-width: 1600px;
+    max-width: none;
     margin: 0 auto;
-    padding: 32px clamp(20px, 3vw, 48px) 32px;
+    padding: 32px clamp(20px, 3vw, 48px) 40px;
   }
   .cpa-page > * + * {
     margin-top: 24px;
   }
   /* 作者：long。宿主浮动顶栏不会为 iframe 留白，仅在已识别的嵌入场景避让。 */
   :root[data-cpa-embedded] .cpa-page {
-    padding-top: 70px;
-  }
-  .cpa-page-header {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px 24px;
-    flex-wrap: wrap;
-  }
-  .cpa-page-title {
-    margin: 0;
-    font-size: clamp(26px, 3.2vw, 30px);
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.02em;
-  }
-  .cpa-page-meta {
-    margin-top: 8px;
-    font-size: 13px;
-    color: var(--secondary-foreground);
-  }
-  .cpa-page-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    /* 作者：long。CPA 的插件资源容器不带内边距，因此插件沿用普通工作台的宽度和左右留白。 */
+    padding: 70px clamp(20px, 3vw, 48px) 40px;
   }
   .cpa-toolbar {
     display: flex;
@@ -368,10 +344,6 @@
     }
     :root[data-cpa-embedded] .cpa-page {
       padding-top: 90px;
-    }
-    .cpa-page-header {
-      align-items: flex-start;
-      flex-direction: column;
     }
     .cpa-metrics,
     .cpa-record-filters {
