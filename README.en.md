@@ -133,12 +133,12 @@ plugins:
 ### Local packaging
 
 ```bash
-./scripts/package-release.sh 0.6.2
+./scripts/package-release.sh 0.6.3
 ```
 
 Artifacts are written to `release-dist/` with platform archives and `checksums.txt`.
 
-Pushing a `v*` tag runs the Release workflow and publishes the Linux ARM64 package. Release can also be rerun manually in GitHub Actions, but the selected ref must be a version tag. CI supports manual runs as well.
+Workflows are manual-only: branch pushes, tag pushes and pull requests do not automatically start CI or Release. When a release is explicitly requested, run Release exactly once from GitHub Actions with the corresponding `v*` tag. Release performs its build checks and publishes the Linux ARM64 package. CI remains a separate manual check and is not dispatched alongside a routine release.
 
 ### Usage
 

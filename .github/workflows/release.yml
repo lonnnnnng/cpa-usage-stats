@@ -1,10 +1,8 @@
 name: Release
 
+# 作者：long。只在明确发版时手动选择版本标签运行，普通代码推送不会触发发布。
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - 'v*'
 
 permissions:
   contents: write

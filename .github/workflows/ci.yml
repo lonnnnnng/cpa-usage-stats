@@ -1,23 +1,8 @@
 name: CI
 
+# 作者：long。常规分支推送和 Pull Request 不自动启动 CI，按需手动触发即可。
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-      - dev
-    paths-ignore:
-      - 'README.md'
-      - '.gitignore'
-      - 'assets/**'
-  pull_request:
-    branches:
-      - main
-      - dev
-    paths-ignore:
-      - 'README.md'
-      - '.gitignore'
-      - 'assets/**'
 
 jobs:
   test:

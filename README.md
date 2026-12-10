@@ -140,12 +140,12 @@ plugins:
 ### 本地打包
 
 ```bash
-./scripts/package-release.sh 0.6.2
+./scripts/package-release.sh 0.6.3
 ```
 
 产物写入 `release-dist/`，包含平台压缩包与 `checksums.txt`。
 
-推送 `v*` 标签会运行 Release 工作流并发布 Linux ARM64 安装包。也可在 GitHub Actions 手动重跑 Release，但必须选择对应版本标签；CI 工作流支持手动运行。
+工作流仅手动触发：普通分支推送、标签推送和 Pull Request 都不会自动启动 CI 或 Release。明确发版时，在 GitHub Actions 只手动运行一次 Release，并选择对应的 `v*` 版本标签；Release 内部会完成构建检查并发布 Linux ARM64 安装包。CI 保留为单独的手动检查入口，不随日常提交或发版重复触发。
 
 ### 使用
 
