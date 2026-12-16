@@ -53,7 +53,7 @@ type UsageRecord struct {
 	Failure              UsageFailure  `json:"Failure,omitempty"`
 	Detail               UsageDetail   `json:"Detail"`
 	ResponseHeaders      http.Header   `json:"ResponseHeaders,omitempty"`
-	// 作者：long。字节数由 CPA 拦截钩子按 RequestID 合并，仅供插件内部写库，不属于上游 UsageRecord 契约。
+	// 作者：long。CPA 分别生成 usage 与拦截钩子的 RequestID，插件按共同的 TraceID 和模型关联字节数；字段仅供内部写库。
 	RequestBodyBytes  *int64 `json:"-"`
 	ResponseBodyBytes *int64 `json:"-"`
 }

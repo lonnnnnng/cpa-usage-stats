@@ -29,6 +29,8 @@ type Instance struct {
 	htmlContent       []byte
 	transferCaptureMu sync.Mutex
 	transferCaptures  map[string]transferCapture
+	transferByTrace   map[string]transferTraceKey
+	transferByRequest map[string]transferRequestKey
 	transferChecks    uint64
 }
 
@@ -181,6 +183,8 @@ func (p *Instance) apply(cfg config.Config) error {
 		// 作者：long。同库重配置保留正在执行的字节累计，换库时才切断旧记录关联。
 		p.transferCaptureMu.Lock()
 		p.transferCaptures = make(map[string]transferCapture)
+		p.transferByTrace = make(map[string]transferTraceKey)
+		p.transferByRequest = make(map[string]transferRequestKey)
 		p.transferCaptureMu.Unlock()
 		if p.store != nil {
 			_ = p.store.Close()
@@ -220,8 +224,12 @@ func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
 		return okEnvelope(struct{}{})
 	}
 	p.transferCaptureMu.Lock()
-	captured, hasCapture := p.transferCaptures[record.RequestID]
-	if hasCapture {
+	now := time.Now()
+	p.ensureTransferIndexes()
+	p.maybePruneTransferCaptures(now)
+	captureKey := p.resolveUsageCaptureKey(record)
+	captured, hasCapture := p.transferCaptures[captureKey]
+	if hasCapture && (!captured.usageSeen || captured.usageRequestID == record.RequestID) {
 		record.RequestBodyBytes = cloneInt64(captured.requestBodyBytes, captured.requestKnown)
 		record.ResponseBodyBytes = cloneInt64(captured.responseBodyBytes, captured.responseKnown)
 	}
@@ -231,11 +239,17 @@ func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
 	}
 	if record.RequestID != "" {
 		if !hasCapture {
-			captured = p.getTransferCapture(record.RequestID, time.Now())
+			captured = p.getTransferCapture(captureKey, now)
 		}
-		captured.usageSeen = true
-		captured.updatedAt = time.Now()
-		p.transferCaptures[record.RequestID] = captured
+		if !captured.usageSeen {
+			captured.usageSeen = true
+			captured.usageRequestID = record.RequestID
+		}
+		captured.traceID = record.TraceID
+		captured.model = record.Model
+		captured.updatedAt = now
+		p.transferCaptures[captureKey] = captured
+		p.indexUsageCapture(captureKey, record)
 	}
 	p.transferCaptureMu.Unlock()
 
