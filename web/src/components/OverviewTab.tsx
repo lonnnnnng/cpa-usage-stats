@@ -39,7 +39,7 @@ import {
   type UsageMetric,
 } from "@/lib/metrics";
 import { groupCostDetails, type ModelPrice, type PriceSuggestion, suggestPrices, totalCost } from "@/lib/pricing";
-import { formatDuration, formatPercent } from "@/lib/utils";
+import { formatBytes, formatDuration, formatPercent } from "@/lib/utils";
 import type { DashboardData, GroupStat } from "@/types";
 
 /** 概览拆成多个页签后，每块内容都吃同一份 summary，由 Dashboard 按页签分发。 */
@@ -216,8 +216,17 @@ export function OverviewSummary({
           icon={<Gauge />}
           loading={loading}
           value={
-            <span className={toneTextClass(speedTone(summary?.avg_output_tps ?? null))}>
-              {summary?.tps_samples ? t("overview.kpi.tps", { value: summary.avg_output_tps.toFixed(1) }) : "—"}
+            <span
+              className={`inline-flex flex-wrap items-baseline gap-1 ${toneTextClass(speedTone(summary?.avg_output_tps ?? null))}`}
+            >
+              {summary?.tps_samples ? (
+                <>
+                  {summary.avg_output_tps.toFixed(1)}
+                  <span className="text-xs">{t("overview.kpi.tps_unit")}</span>
+                </>
+              ) : (
+                "—"
+              )}
             </span>
           }
           sub={t("overview.kpi.samples", { count: formatNumber(summary?.tps_samples ?? 0) })}
@@ -251,6 +260,24 @@ export function OverviewSummary({
           value={summary?.cache_prompt_tokens ? formatPercent(summary.cache_hit_rate) : "—"}
           sub={t("overview.kpi.cache_note")}
           hint={t("metrics.cache_hint")}
+        />
+        <MetricCell
+          metric="request_body"
+          title={t("overview.kpi.request_body")}
+          icon={<ArrowUpFromLine />}
+          loading={loading}
+          value={summary?.request_body_samples ? formatBytes(summary.request_body_bytes) : "—"}
+          sub={t("overview.kpi.transfer_samples", { count: formatNumber(summary?.request_body_samples ?? 0) })}
+          hint={t("metrics.transfer_hint")}
+        />
+        <MetricCell
+          metric="response_body"
+          title={t("overview.kpi.response_body")}
+          icon={<ArrowDownToLine />}
+          loading={loading}
+          value={summary?.response_body_samples ? formatBytes(summary.response_body_bytes) : "—"}
+          sub={t("overview.kpi.transfer_samples", { count: formatNumber(summary?.response_body_samples ?? 0) })}
+          hint={t("metrics.transfer_hint")}
         />
       </div>
       {!loading && <UnmatchedPricing models={models} pricing={pricing} />}

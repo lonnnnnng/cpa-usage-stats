@@ -10,6 +10,7 @@ import {
   recordTPS,
   recordTTFT,
 } from "../src/lib/metrics.ts";
+import { formatBytes } from "../src/lib/utils.ts";
 
 test("record latency uses the requested green/orange/danger thresholds", () => {
   assert.equal(recordLatencyTone(9_999), "success");
@@ -30,6 +31,16 @@ test("fixed display preserves compact units and small dollar amounts", () => {
   assert.equal(formatters.formatNumber(12345), "12,345");
   assert.equal(formatters.formatCost(0.004), "$0.0040");
   assert.equal(formatters.formatUnitPrice(3), "$3");
+});
+
+test("body sizes use 1024-based B, KB, MB and GB units", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1023), "1023 B");
+  assert.equal(formatBytes(1024), "1.0 KB");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(1024 ** 2), "1.0 MB");
+  assert.equal(formatBytes(3.6 * 1024 ** 2), "3.6 MB");
+  assert.equal(formatBytes(1024 ** 3), "1.0 GB");
 });
 
 test("protocol labels expose provider family without inventing an inbound path", () => {

@@ -76,6 +76,7 @@
       "cache": "缓存命中率",
       "throughput": "TPS",
       "tps": "{{value}} Token/s",
+      "tps_unit": "Token/s",
       "ttft": "平均首字延迟",
       "samples": "{{count}} 个有效样本",
       "reported_total": "CPA 上报总量",
@@ -86,7 +87,10 @@
       "reasoning_note": "不与输出直接相加",
       "cache_read_note": "可能已包含在输入中",
       "cache_write_note": "写入不算缓存命中",
-      "cache_note": "按提示 Token 加权"
+      "cache_note": "按提示 Token 加权",
+      "request_body": "请求体总量",
+      "response_body": "响应体总量",
+      "transfer_samples": "{{count}} 条已采集"
     },
     "trend": {
       "tokens_axis": "Token 用量",
@@ -180,6 +184,7 @@
       "mode": "模式与标记",
       "cache_rate": "缓存命中率",
       "tokens": "Tokens",
+      "data_transfer": "数据传输",
       "cost": "预估成本",
       "latency": "耗时"
     },
@@ -200,6 +205,8 @@
       "token_total": "总 Token",
       "first_token": "首字",
       "total_duration": "总耗时",
+      "request_body": "请求",
+      "response_body": "响应",
       "tps": "TPS"
     },
     "detail": {
@@ -326,6 +333,7 @@
     "dim_key": "客户端 Key"
   },
   "metrics": {
+    "transfer_hint": "按 CPA 插件钩子收到的 payload 字节统计，请求取认证后请求体，响应取非流式正文或累加流式块。仅累计已采集记录，历史记录显示 —；请求失败时响应可能缺失或仅包含已观察到的部分。按 1024 进位为 KB、MB、GB。",
     "tokens_hint": "各项均保留 CPA 上报口径。OpenAI/Codex 输入包含缓存、输出包含推理；Anthropic 缓存与输入分开；Gemini 推理与输出分开。各项可能重叠，不应直接相加，总量以 CPA 上报为准。",
     "cache_hint": "缓存读取 Token ÷ 有效提示 Token，按 Token 加权，并非命中请求数占比。OpenAI/Codex 的分母为输入；Anthropic 为输入 + 缓存读取 + 缓存写入。缺失或矛盾用量不参与计算；自定义渠道的协议无法完全识别。",
     "latency_hint": "CPA 上游执行阶段的耗时，不是客户端端到端耗时。平均值和百分位包含成功及失败请求，仅统计大于 0 的有效耗时。",

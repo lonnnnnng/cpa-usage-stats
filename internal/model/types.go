@@ -53,12 +53,21 @@ type UsageRecord struct {
 	Failure              UsageFailure  `json:"Failure,omitempty"`
 	Detail               UsageDetail   `json:"Detail"`
 	ResponseHeaders      http.Header   `json:"ResponseHeaders,omitempty"`
+	// 作者：long。字节数由 CPA 拦截钩子按 RequestID 合并，仅供插件内部写库，不属于上游 UsageRecord 契约。
+	RequestBodyBytes  *int64 `json:"-"`
+	ResponseBodyBytes *int64 `json:"-"`
 }
 
 // UsageFailure describes an upstream or executor failure.
 type UsageFailure struct {
 	StatusCode int    `json:"StatusCode,omitempty"`
 	Body       string `json:"Body,omitempty"`
+}
+
+// BodyTransfer 保存同一执行的累计观测值，让较晚的响应 hook 可幂等补齐已写入明细。作者：long。
+type BodyTransfer struct {
+	RequestBodyBytes  *int64
+	ResponseBodyBytes *int64
 }
 
 // UsageDetail contains token accounting counters.
@@ -118,6 +127,8 @@ type StoredRecord struct {
 	RequestedAt          time.Time           `json:"requested_at"`
 	LatencyMs            int64               `json:"latency_ms"`
 	TTFTMs               int64               `json:"ttft_ms"`
+	RequestBodyBytes     *int64              `json:"request_body_bytes,omitempty"`
+	ResponseBodyBytes    *int64              `json:"response_body_bytes,omitempty"`
 	Failed               bool                `json:"failed"`
 	StatusCode           int                 `json:"status_code"`
 	ErrorType            string              `json:"error_type,omitempty"`
@@ -225,18 +236,22 @@ type SummaryResponse struct {
 	CacheCreationTokens int64   `json:"cache_creation_tokens"`
 	// 作者：long。命中率按有效提示 Token 加权；OpenAI 输入包含缓存，Anthropic 三种输入独立。
 	// 样本数用于区分未采集与真实零值，接口保留原数值字段兼容已有客户端。
-	CachePromptTokens int64   `json:"cache_prompt_tokens"`
-	LatencySamples    int64   `json:"latency_samples"`
-	TTFTSamples       int64   `json:"ttft_samples"`
-	TPSSamples        int64   `json:"tps_samples"`
-	CacheHitRate      float64 `json:"cache_hit_rate"`
-	AvgLatencyMs      float64 `json:"avg_latency_ms"`
-	AvgTTFTMs         float64 `json:"avg_ttft_ms"`
-	P50LatencyMs      float64 `json:"p50_latency_ms"`
-	P95LatencyMs      float64 `json:"p95_latency_ms"`
-	P99LatencyMs      float64 `json:"p99_latency_ms"`
-	AvgOutputTps      float64 `json:"avg_output_tps"`
-	StreamRequests    int64   `json:"stream_requests"`
+	CachePromptTokens   int64   `json:"cache_prompt_tokens"`
+	RequestBodyBytes    int64   `json:"request_body_bytes"`
+	RequestBodySamples  int64   `json:"request_body_samples"`
+	ResponseBodyBytes   int64   `json:"response_body_bytes"`
+	ResponseBodySamples int64   `json:"response_body_samples"`
+	LatencySamples      int64   `json:"latency_samples"`
+	TTFTSamples         int64   `json:"ttft_samples"`
+	TPSSamples          int64   `json:"tps_samples"`
+	CacheHitRate        float64 `json:"cache_hit_rate"`
+	AvgLatencyMs        float64 `json:"avg_latency_ms"`
+	AvgTTFTMs           float64 `json:"avg_ttft_ms"`
+	P50LatencyMs        float64 `json:"p50_latency_ms"`
+	P95LatencyMs        float64 `json:"p95_latency_ms"`
+	P99LatencyMs        float64 `json:"p99_latency_ms"`
+	AvgOutputTps        float64 `json:"avg_output_tps"`
+	StreamRequests      int64   `json:"stream_requests"`
 	// DroppedRecords counts usage records discarded because the in-memory
 	// queue was full; it makes silent data loss visible on the dashboard.
 	DroppedRecords int64         `json:"dropped_records"`

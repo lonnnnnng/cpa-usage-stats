@@ -15,7 +15,7 @@ export function formatPercent(pct: number): string {
   return `${pct.toFixed(1)}%`;
 }
 
-/** 字节数按 1024 进制展示，用于数据库文件占用 */
+/** 作者：long。文件占用与请求/响应体共用 1024 进位，避免同一页面出现不同换算口径。 */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];

@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"sync"
+	"time"
 
 	"cpa-usage-stats/internal/config"
 	"cpa-usage-stats/internal/handler"
@@ -16,18 +17,19 @@ import (
 // Version is injected at build time: -ldflags "-X cpa-usage-stats/internal/plugin.Version=1.2.3".
 var Version = "dev"
 
-// rpcSchema is the RPC schema this plugin speaks. It is always claimed so the
-// plugin requires a host from the v8 era; schema 6 also stops the host from
-// HTML-escaping strings in management JSON responses.
-const rpcSchema = 6
+// 作者：long。schema 13 可省略不参与测量的重复请求体，流式逐块只接收当前响应数据。
+const rpcSchema = 13
 
 // Instance is the singleton plugin instance.
 type Instance struct {
-	mu          sync.RWMutex
-	cfg         config.Config
-	store       *storage.Storage
-	worker      *worker.Worker
-	htmlContent []byte
+	mu                sync.RWMutex
+	cfg               config.Config
+	store             *storage.Storage
+	worker            *worker.Worker
+	htmlContent       []byte
+	transferCaptureMu sync.Mutex
+	transferCaptures  map[string]transferCapture
+	transferChecks    uint64
 }
 
 var (
@@ -65,6 +67,14 @@ func (p *Instance) HandleCall(method string, payload []byte) ([]byte, error) {
 		return okEnvelope(struct{}{})
 	case "usage.handle":
 		return p.handleUsage(payload)
+	case "request.intercept_before":
+		return okEnvelope(requestInterceptResponse{})
+	case "request.intercept_after":
+		return p.handleRequestInterceptAfter(payload)
+	case "response.intercept_after":
+		return p.handleResponseIntercept(payload)
+	case "response.intercept_stream_chunk":
+		return p.handleStreamChunkIntercept(payload)
 	case "management.register":
 		return p.handleManagementRegister()
 	case "management.handle":
@@ -134,7 +144,8 @@ func (p *Instance) handleRegister(payload []byte) ([]byte, error) {
 	}
 
 	return okEnvelope(registerResponse{
-		SchemaVersion: rpcSchema,
+		// 作者：long。旧宿主沿用至少 schema 6 的管理接口契约，新宿主才启用 schema 13 的请求体省略。
+		SchemaVersion: min(max(req.SchemaVersion, 6), rpcSchema),
 		Metadata: metadataResponse{
 			Name:             "cpa-usage-stats",
 			Version:          Version,
@@ -144,8 +155,14 @@ func (p *Instance) handleRegister(payload []byte) ([]byte, error) {
 			ConfigFields:     configFields,
 		},
 		Capabilities: map[string]bool{
-			"usage_plugin":   true,
-			"management_api": true,
+			"usage_plugin":                                    true,
+			"management_api":                                  true,
+			"request_interceptor":                             true,
+			"response_interceptor":                            true,
+			"response_stream_interceptor":                     true,
+			"request_interceptor_omit_body_before":            true,
+			"response_interceptor_omit_request_bodies":        true,
+			"stream_chunk_omit_request_bodies_on_header_init": true,
 		},
 	})
 }
@@ -161,6 +178,10 @@ func (p *Instance) apply(cfg config.Config) error {
 		p.worker = nil
 	}
 	if p.store == nil || cfg.DBPath != p.cfg.DBPath {
+		// 作者：long。同库重配置保留正在执行的字节累计，换库时才切断旧记录关联。
+		p.transferCaptureMu.Lock()
+		p.transferCaptures = make(map[string]transferCapture)
+		p.transferCaptureMu.Unlock()
 		if p.store != nil {
 			_ = p.store.Close()
 			p.store = nil
@@ -195,9 +216,28 @@ func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
 	if p.worker == nil {
 		return errorEnvelope("usage_unavailable", "usage worker is not accepting records"), nil
 	}
+	if p.worker.Excludes(record) {
+		return okEnvelope(struct{}{})
+	}
+	p.transferCaptureMu.Lock()
+	captured, hasCapture := p.transferCaptures[record.RequestID]
+	if hasCapture {
+		record.RequestBodyBytes = cloneInt64(captured.requestBodyBytes, captured.requestKnown)
+		record.ResponseBodyBytes = cloneInt64(captured.responseBodyBytes, captured.responseKnown)
+	}
 	if !p.worker.Enqueue(record) {
+		p.transferCaptureMu.Unlock()
 		return errorEnvelope("usage_queue_full", "usage queue is full"), nil
 	}
+	if record.RequestID != "" {
+		if !hasCapture {
+			captured = p.getTransferCapture(record.RequestID, time.Now())
+		}
+		captured.usageSeen = true
+		captured.updatedAt = time.Now()
+		p.transferCaptures[record.RequestID] = captured
+	}
+	p.transferCaptureMu.Unlock()
 
 	return okEnvelope(struct{}{})
 }

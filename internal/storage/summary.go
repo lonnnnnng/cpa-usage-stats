@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"sort"
 
@@ -12,16 +13,18 @@ import (
 const minimumTPSGenerationWindowMs int64 = 3000
 
 type summaryTotals struct {
-	requests, failed, tokens, input, output, reasoning, cached, read, creation int64
-	latency, latencyCount, ttft, streams, ttftCount, tpsCount, prompt          int64
-	tpsTokens, generationMs, hitRead                                           int64
-	latencies                                                                  []int64
+	requests, failed, tokens, input, output, reasoning, cached, read, creation   int64
+	requestBodyBytes, requestBodySamples, responseBodyBytes, responseBodySamples int64
+	latency, latencyCount, ttft, streams, ttftCount, tpsCount, prompt            int64
+	tpsTokens, generationMs, hitRead                                             int64
+	latencies                                                                    []int64
 }
 
 type summaryRow struct {
 	model, provider, key, auth, authIndex, authType, session, trace, selection, bucket string
 	failed, tokens, input, output, reasoning, cached, read, creation, prompt           int64
 	latency, ttft, stream                                                              int64
+	requestBodyBytes, responseBodyBytes                                                sql.NullInt64
 }
 
 func (a *summaryTotals) add(r *summaryRow) {
@@ -34,6 +37,14 @@ func (a *summaryTotals) add(r *summaryRow) {
 	a.cached += r.cached
 	a.read += r.read
 	a.creation += r.creation
+	if r.requestBodyBytes.Valid {
+		a.requestBodyBytes += r.requestBodyBytes.Int64
+		a.requestBodySamples++
+	}
+	if r.responseBodyBytes.Valid {
+		a.responseBodyBytes += r.responseBodyBytes.Int64
+		a.responseBodySamples++
+	}
 	// 作者：long。缺失或矛盾的提示用量不参与命中率，不能凭空补出 100% 命中。
 	if r.input >= 0 && r.read >= 0 && r.creation >= 0 && r.prompt > 0 && r.read <= r.prompt {
 		a.prompt += r.prompt
@@ -161,7 +172,7 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 		COALESCE(api_key, ''), COALESCE(auth_id, ''), COALESCE(auth_index, ''), COALESCE(auth_type, ''),
 		COALESCE(session_id, ''), %s, SUBSTR(requested_at, 1, %d),
 		failed, total_tokens, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
-		%s, cache_creation_tokens, %s, latency_ms, ttft_ms, stream FROM usage_records %s`,
+		%s, cache_creation_tokens, %s, latency_ms, ttft_ms, stream, request_body_bytes, response_body_bytes FROM usage_records %s`,
 		correlationColumns, bucketLen, effectiveCacheReadSQL, cachePromptSQL, where), args...)
 	if err != nil {
 		return nil, fmt.Errorf("query summary rows: %w", err)
@@ -179,7 +190,8 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 		var r summaryRow
 		if err := rows.Scan(&r.model, &r.provider, &r.key, &r.auth, &r.authIndex, &r.authType,
 			&r.session, &r.trace, &r.selection, &r.bucket, &r.failed, &r.tokens, &r.input, &r.output,
-			&r.reasoning, &r.cached, &r.read, &r.creation, &r.prompt, &r.latency, &r.ttft, &r.stream); err != nil {
+			&r.reasoning, &r.cached, &r.read, &r.creation, &r.prompt, &r.latency, &r.ttft, &r.stream,
+			&r.requestBodyBytes, &r.responseBodyBytes); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan summary row: %w", err)
 		}
@@ -220,6 +232,8 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 	response.AvgLatencyMs, response.AvgTTFTMs = average(total.latency, total.latencyCount), average(total.ttft, total.ttftCount)
 	response.LatencySamples, response.TTFTSamples, response.TPSSamples = total.latencyCount, total.ttftCount, total.tpsCount
 	response.CachePromptTokens = total.prompt
+	response.RequestBodyBytes, response.RequestBodySamples = total.requestBodyBytes, total.requestBodySamples
+	response.ResponseBodyBytes, response.ResponseBodySamples = total.responseBodyBytes, total.responseBodySamples
 	response.P50LatencyMs, response.P95LatencyMs, response.P99LatencyMs = total.percentiles()
 	response.StreamRequests = total.streams
 	response.AvgOutputTps = average(total.tpsTokens, total.generationMs) * 1000

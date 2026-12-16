@@ -43,7 +43,7 @@ import {
   toneTextClass,
 } from "@/lib/metrics";
 import { type RecordCost, recordCost } from "@/lib/pricing";
-import { cn, copyToClipboard, formatDateTimeFull, formatDuration, maskApiKey } from "@/lib/utils";
+import { cn, copyToClipboard, formatBytes, formatDateTimeFull, formatDuration, maskApiKey } from "@/lib/utils";
 import type { OptionsResponse, RecordListResponse, RecordsFilters, StoredRecord } from "@/types";
 
 interface RecordsTabProps {
@@ -355,7 +355,7 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
 
   return (
     <TableRow className="bg-muted/30 hover:bg-muted/30">
-      <TableCell colSpan={7} className="whitespace-normal px-4 py-3">
+      <TableCell colSpan={8} className="whitespace-normal px-4 py-3">
         <div className="space-y-3">
           {/* Token与费用放在最上方，保持一行，便于快速扫读 */}
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
@@ -666,13 +666,14 @@ export function RecordsTab({
           </Empty>
         ) : (
           <div className="relative" aria-busy={refreshing}>
-            <Table className="min-w-[1120px] table-fixed">
+            <Table className="min-w-[1360px] table-fixed">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-44 pl-4">{t("records.th.time")}</TableHead>
                   <TableHead className="w-52">{t("records.th.model")}</TableHead>
                   <TableHead className="w-72">{t("records.th.source")}</TableHead>
                   <TableHead className="w-48">{t("records.th.tokens")}</TableHead>
+                  <TableHead className="w-40">{t("records.th.data_transfer")}</TableHead>
                   <TableHead className="w-32 text-right">{t("records.th.cache_rate")}</TableHead>
                   <TableHead className="w-32 text-right">{t("records.th.cost")}</TableHead>
                   <TableHead className="w-40 pr-4 text-right">{t("records.th.latency")}</TableHead>
@@ -682,7 +683,7 @@ export function RecordsTab({
                 {loading
                   ? ROW_SKELETON_KEYS.map((rowKey) => (
                       <TableRow key={rowKey}>
-                        <TableCell colSpan={7} className="px-4">
+                        <TableCell colSpan={8} className="px-4">
                           <Skeleton className="h-5 w-full" />
                         </TableCell>
                       </TableRow>
@@ -938,6 +939,22 @@ function RecordRows({
               className="font-semibold text-[var(--metric-total)]"
               formatNumber={formatNumber}
             />
+          </div>
+        </TableCell>
+        <TableCell className="w-40 py-2 font-mono text-xs tabular-nums">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">{t("records.row.request_body")}</span>
+              <span className="text-[var(--metric-input)]">
+                {record.request_body_bytes == null ? "—" : formatBytes(record.request_body_bytes)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">{t("records.row.response_body")}</span>
+              <span className="text-[var(--metric-output)]">
+                {record.response_body_bytes == null ? "—" : formatBytes(record.response_body_bytes)}
+              </span>
+            </div>
           </div>
         </TableCell>
         <TableCell className="w-32 py-3 text-right font-mono text-xs tabular-nums">

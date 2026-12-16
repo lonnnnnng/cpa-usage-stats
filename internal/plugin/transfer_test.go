@@ -1,0 +1,136 @@
+package plugin
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"cpa-usage-stats/internal/config"
+	"cpa-usage-stats/internal/model"
+)
+
+func transferCall(t *testing.T, p *Instance, method string, value any) {
+	t.Helper()
+	payload, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := p.HandleCall(method, payload)
+	var envelope model.Envelope
+	if err != nil || json.Unmarshal(raw, &envelope) != nil || !envelope.OK {
+		t.Fatalf("%s failed: %s %v", method, raw, err)
+	}
+	// 作者：long。采集只旁观 payload，空回复保证正文、头部和流式交付行为保持宿主默认逻辑。
+	if method != "usage.handle" && string(envelope.Result) != "{}" {
+		t.Fatalf("hook changed response: %s", envelope.Result)
+	}
+}
+
+func TestBodyTransferHooksBeforeAndAfterUsage(t *testing.T) {
+	for _, earlyUsage := range []bool{false, true} {
+		t.Run(map[bool]string{false: "usage-last", true: "usage-first"}[earlyUsage], func(t *testing.T) {
+			p := &Instance{}
+			cfg := config.DefaultConfig()
+			cfg.DBPath = filepath.Join(t.TempDir(), "usage.db")
+			cfg.BatchSize, cfg.RetentionDays, cfg.FlushIntervalMs = 1, 0, 50
+			if err := p.apply(cfg); err != nil {
+				t.Fatal(err)
+			}
+			defer p.handleShutdown()
+			transferCall(t, p, "request.intercept_after", requestInterceptAfterRequest{RequestID: "stream", Body: []byte("中文")})
+			usage := model.UsageRecord{RequestID: "stream", Stream: true, Model: "stream", RequestedAt: time.Now()}
+			if earlyUsage {
+				transferCall(t, p, "usage.handle", usage)
+				// 作者：long。先确认记录已经落盘，再送响应块，覆盖仅在入队时合并会漏记的交错。
+				deadline := time.Now().Add(3 * time.Second)
+				for {
+					list, err := p.store.GetRecords(model.UsageFilter{Model: "stream"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if list.Total == 1 {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("usage was not persisted")
+					}
+					time.Sleep(time.Millisecond)
+				}
+			}
+			transferCall(t, p, "response.intercept_stream_chunk", streamChunkInterceptRequest{RequestID: "stream", ChunkIndex: -1, Body: []byte("ignore")})
+			for _, chunk := range []streamChunkInterceptRequest{
+				{RequestID: "stream", ChunkIndex: 0, Body: []byte("abc")},
+				{RequestID: "stream", ChunkIndex: 0, Body: []byte("duplicate")},
+				{RequestID: "stream", ChunkIndex: 1, Body: []byte("中文")},
+			} {
+				transferCall(t, p, "response.intercept_stream_chunk", chunk)
+				if chunk.ChunkIndex == 0 {
+					if err := p.apply(cfg); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if !earlyUsage {
+				transferCall(t, p, "usage.handle", usage)
+			}
+			transferCall(t, p, "request.intercept_after", requestInterceptAfterRequest{RequestID: "empty"})
+			transferCall(t, p, "response.intercept_after", responseInterceptRequest{RequestID: "empty", Kind: "execution"})
+			transferCall(t, p, "usage.handle", model.UsageRecord{RequestID: "empty", RequestedAt: time.Now()})
+			transferCall(t, p, "usage.handle", model.UsageRecord{RequestID: "legacy", RequestedAt: time.Now()})
+			p.handleQuiesce()
+
+			list, err := p.store.GetRecords(model.UsageFilter{})
+			if err != nil || list.Total != 3 {
+				t.Fatalf("records=%+v error=%v", list, err)
+			}
+			for _, r := range list.Items {
+				switch r.RequestID {
+				case "stream":
+					if r.RequestBodyBytes == nil || *r.RequestBodyBytes != 6 || r.ResponseBodyBytes == nil || *r.ResponseBodyBytes != 9 {
+						t.Fatalf("stream bytes=%+v", r)
+					}
+				case "empty":
+					if r.RequestBodyBytes == nil || *r.RequestBodyBytes != 0 || r.ResponseBodyBytes == nil || *r.ResponseBodyBytes != 0 {
+						t.Fatalf("zero bytes lost: %+v", r)
+					}
+				case "legacy":
+					if r.RequestBodyBytes != nil || r.ResponseBodyBytes != nil {
+						t.Fatalf("legacy bytes fabricated: %+v", r)
+					}
+				}
+			}
+			for _, overview := range []bool{false, true} {
+				var sum *model.SummaryResponse
+				if overview {
+					sum, err = p.store.GetOverview(model.UsageFilter{}, false)
+				} else {
+					sum, err = p.store.GetSummary(model.UsageFilter{}, false)
+				}
+				if err != nil || sum.RequestBodyBytes != 6 || sum.ResponseBodyBytes != 9 || sum.RequestBodySamples != 2 || sum.ResponseBodySamples != 2 {
+					t.Fatalf("summary=%+v error=%v", sum, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTransferCaptureBoundedAndPruned(t *testing.T) {
+	p := &Instance{transferCaptures: make(map[string]transferCapture)}
+	now := time.Now()
+	p.transferCaptures["expired"] = transferCapture{updatedAt: now.Add(-transferCaptureTTL - time.Second)}
+	p.transferCaptures["active"] = transferCapture{updatedAt: now}
+	p.transferChecks = transferPruneCheckInterval - 1
+	p.maybePruneTransferCaptures(now)
+	if len(p.transferCaptures) != 1 {
+		t.Fatal("expired captures were retained")
+	}
+	for len(p.transferCaptures) < maxTransferCaptures {
+		id := string(rune(len(p.transferCaptures) + 100))
+		p.transferCaptures[id] = transferCapture{updatedAt: now}
+	}
+	p.captureRequestBody("new", 10)
+	if len(p.transferCaptures) != maxTransferCaptures {
+		t.Fatal("capture limit exceeded")
+	}
+}

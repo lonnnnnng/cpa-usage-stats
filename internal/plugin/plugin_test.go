@@ -198,6 +198,7 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 	}{
 		{"plugin.register", 6, 6},
 		{"plugin.reconfigure", 6, 6},
+		{"plugin.reconfigure", 13, 13},
 		// The plugin speaks v8 only: it claims its schema regardless of what
 		// an older host advertises, so pre-v8 hosts drop it instead of
 		// silently mis-decoding management responses.
@@ -214,6 +215,11 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 		}
 		if reg.SchemaVersion != tc.wantSchema {
 			t.Errorf("%s with host schema %d: got schema %d, want %d", tc.method, tc.hostSchema, reg.SchemaVersion, tc.wantSchema)
+		}
+		for _, capability := range []string{"request_interceptor", "response_interceptor", "response_stream_interceptor", "request_interceptor_omit_body_before", "response_interceptor_omit_request_bodies", "stream_chunk_omit_request_bodies_on_header_init"} {
+			if !reg.Capabilities[capability] {
+				t.Fatalf("body transfer capability missing: %s", capability)
+			}
 		}
 	}
 

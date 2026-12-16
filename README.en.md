@@ -70,6 +70,16 @@ The visual language follows CPA Management Center: Prussian blue, host theme syn
 
 ## Development
 
+### Request and response body sizes
+
+The records table shows request and response payload sizes in a Data Transfer column. The overview adds total request and response body sizes with sample coverage, using a compact 7-column, 2-row desktop grid. Sizes use a 1024 base with B, KB, MB and GB.
+
+Request size comes from the after-auth request interceptor. Successful non-streaming responses use the response interceptor body length. Streaming responses accumulate payload chunks by RequestID and skip header initialization. Failed calls can have missing or partial observed response sizes. These counters measure payload bytes observed by the plugin hooks.
+
+Asynchronous usage events and response hooks can arrive in either order. Batched background updates complete stored records and invalidate overview caches. In-memory associations retain counters for up to 8192 executions and expire after 30 idle minutes. Nullable columns preserve missing historical values as —, while observed empty bodies show 0 B. Overview totals sum collected samples in the selected time range.
+
+CPA 8.1.28 negotiates schema 13 to omit unused before-auth bodies and repeated request bodies from response callbacks. Older hosts retain schema negotiation.
+
 Requirements:
 
 - Go 1.25+ with CGO (GCC or Clang)

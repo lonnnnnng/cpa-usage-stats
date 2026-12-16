@@ -67,3 +67,22 @@ func TestWorkerBatchAndFlush(t *testing.T) {
 		t.Errorf("expected 5 records flushed after stop, got %d", summaryAfter.TotalRequests)
 	}
 }
+
+func TestTransferRetryPreservesNewerPendingSnapshot(t *testing.T) {
+	w := &Worker{cfg: config.Config{ChannelSize: 2}, transfers: make(map[string]model.BodyTransfer)}
+	oldRequest, newRequest := int64(100), int64(80)
+	oldResponse, newResponse := int64(30), int64(60)
+	w.UpdateTransfer("req", model.BodyTransfer{RequestBodyBytes: &newRequest, ResponseBodyBytes: &newResponse})
+	// 作者：long。模拟旧批次写库失败后重入，较新的请求体可更小，不能靠取最大值恢复顺序。
+	w.retryTransfers(map[string]model.BodyTransfer{
+		"req": {RequestBodyBytes: &oldRequest, ResponseBodyBytes: &oldResponse},
+	})
+	got := w.transfers["req"]
+	if got.RequestBodyBytes == nil || *got.RequestBodyBytes != newRequest || got.ResponseBodyBytes == nil || *got.ResponseBodyBytes != newResponse {
+		t.Fatalf("retry replaced newer snapshot: %+v", got)
+	}
+	w.retryTransfers(map[string]model.BodyTransfer{"req": {ResponseBodyBytes: &newResponse}, "other": {RequestBodyBytes: &oldRequest}})
+	if len(w.transfers) != 2 || w.transfers["other"].RequestBodyBytes == nil {
+		t.Fatal("retry did not retain missing records")
+	}
+}

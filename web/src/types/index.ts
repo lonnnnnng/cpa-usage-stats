@@ -50,6 +50,10 @@ export interface SummaryData {
   cached_tokens: number;
   cache_read_tokens: number;
   cache_creation_tokens: number;
+  request_body_bytes: number;
+  request_body_samples: number;
+  response_body_bytes: number;
+  response_body_samples: number;
   cache_hit_rate: number;
   cache_prompt_tokens: number;
   latency_samples: number;
@@ -122,6 +126,8 @@ export interface StoredRecord {
   requested_at: string;
   latency_ms: number;
   ttft_ms: number;
+  request_body_bytes?: number | null;
+  response_body_bytes?: number | null;
   failed: boolean;
   status_code: number;
   error_type?: string;

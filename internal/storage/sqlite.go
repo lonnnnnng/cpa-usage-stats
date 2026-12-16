@@ -265,6 +265,9 @@ var tableColumns = []struct{ name, ddl string }{
 	{"text_output_tokens", "INTEGER"},
 	{"image_output_tokens", "INTEGER"},
 	{"audio_output_tokens", "INTEGER"},
+	// 作者：long。空值表示旧记录或 CPA hook 未采集；升级时不伪造历史传输量。
+	{"request_body_bytes", "INTEGER"},
+	{"response_body_bytes", "INTEGER"},
 }
 
 // tableIndexes are applied on every open. requested_at leads every range query;
@@ -393,8 +396,8 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			cache_creation_5m_tokens, cache_creation_1h_tokens, text_input_tokens, image_input_tokens,
 			audio_input_tokens, video_input_tokens, file_input_tokens, cached_text_tokens,
 			cached_image_tokens, cached_audio_tokens, text_output_tokens, image_output_tokens,
-			audio_output_tokens
-		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			audio_output_tokens, request_body_bytes, response_body_bytes
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		WHERE ? OR NOT EXISTS (SELECT 1 FROM usage_records WHERE request_id = ?)
 	`)
 	if err != nil {
@@ -474,6 +477,8 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			r.Detail.TextOutputTokens,
 			r.Detail.ImageOutputTokens,
 			r.Detail.AudioOutputTokens,
+			r.RequestBodyBytes,
+			r.ResponseBodyBytes,
 			strings.TrimSpace(r.RequestID) == "",
 			r.RequestID,
 		)
@@ -632,7 +637,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			cache_creation_5m_tokens, cache_creation_1h_tokens, text_input_tokens, image_input_tokens,
 			audio_input_tokens, video_input_tokens, file_input_tokens, cached_text_tokens,
 			cached_image_tokens, cached_audio_tokens, text_output_tokens, image_output_tokens,
-			audio_output_tokens
+			audio_output_tokens, request_body_bytes, response_body_bytes
 		FROM usage_records
 		%s
 		ORDER BY id DESC
@@ -701,6 +706,8 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			&r.TextOutputTokens,
 			&r.ImageOutputTokens,
 			&r.AudioOutputTokens,
+			&r.RequestBodyBytes,
+			&r.ResponseBodyBytes,
 		); err != nil {
 			return nil, fmt.Errorf("scan record: %w", err)
 		}
