@@ -335,12 +335,8 @@
     min-width: 0;
     flex-direction: column;
     gap: 4px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--muted) 24%, transparent);
     min-height: 52px;
     justify-content: center;
-    padding: 8px 10px;
   }
   .cpa-section-title {
     font-size: 16px;

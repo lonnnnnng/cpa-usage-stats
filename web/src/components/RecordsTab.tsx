@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Database,
+  Percent,
   RotateCcw,
   Search,
   Sigma,
@@ -582,27 +583,22 @@ export function RecordsTab({
           <RecordSummaryMetric
             label=""
             value={summary ? t("records.summary.records_value", { count: formatNumber(summary.total_requests) }) : "—"}
-            className="text-[var(--metric-total)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.cost")}
             value={summary && costSummary.priced > 0 ? formatters.formatCost(costSummary.cost) : "—"}
-            className="text-[var(--metric-cost)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.tokens")}
             value={summary ? formatNumber(summary.total_tokens) : "—"}
-            className="text-[var(--metric-total)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.input")}
             value={summary ? formatNumber(summary.input_tokens) : "—"}
-            className="text-[var(--metric-input)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.output")}
             value={summary ? formatNumber(summary.output_tokens) : "—"}
-            className="text-[var(--metric-output)]"
           />
         </div>
       </CardHeader>
@@ -910,11 +906,14 @@ function RecordRows({
               formatNumber={formatNumber}
             />
             <div
-              className="flex min-w-0 flex-col items-start justify-center rounded-md border border-[var(--metric-cache)]/30 bg-[var(--metric-cache)]/10 px-2 py-1"
+              className="flex min-w-0 items-center gap-1 overflow-hidden text-foreground"
               title={t("metrics.cache_hint")}
             >
-              <span className="text-[10px] text-muted-foreground">{t("records.row.token_cache_rate")}</span>
-              <span className="font-mono text-base font-bold leading-tight text-[var(--metric-cache)]">
+              <Percent className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 truncate text-[10px] text-muted-foreground">
+                {t("records.row.token_cache_rate")}
+              </span>
+              <span className="min-w-0 truncate text-xs font-medium tabular-nums">
                 {cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}
               </span>
             </div>
@@ -994,11 +993,11 @@ function TokenMetric({
   );
 }
 
-function RecordSummaryMetric({ label, value, className }: { label: string; value: string; className: string }) {
+function RecordSummaryMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="cpa-record-summary-metric">
       {label && <span className="text-xs text-muted-foreground">{label}</span>}
-      <span className={cn("truncate font-mono text-base font-semibold tabular-nums", className)} title={value}>
+      <span className="truncate font-mono text-sm font-medium tabular-nums text-foreground" title={value}>
         {value}
       </span>
     </div>
