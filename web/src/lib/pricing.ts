@@ -10,6 +10,12 @@ const PRICING_URL = "https://models.dev/api.json";
 const CACHE_KEY = "cpa-usage-stats.pricing.v1";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CUSTOM_PRICING_KEY = "cpa-usage-stats.custom-pricing.v1";
+const MULTIPLIER_KEY = "cpa-usage-stats.pricing-multipliers.v1";
+
+export interface PricingMultiplierSettings {
+  defaultMultiplier: number;
+  providers: Record<string, number>;
+}
 
 /** USD per 1M tokens. */
 export type ModelPrice = {
@@ -137,6 +143,70 @@ function toPrice(cost: RawCost | undefined): ModelPrice | null {
 let customStorage: Storage | null = null;
 let customSnapshot: Record<string, ModelPrice> | null = null;
 let customRevision = 0;
+let multiplierSnapshot: PricingMultiplierSettings | null = null;
+
+function normalizeProviderId(provider: string): string {
+  return provider.trim().toLocaleLowerCase();
+}
+
+function isValidMultiplier(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+/** 作者：long。倍率配置只保留有限非负值，损坏或不可读的存储使用 1 倍。 */
+export function loadPricingMultipliers(): PricingMultiplierSettings {
+  if (multiplierSnapshot) return multiplierSnapshot;
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(MULTIPLIER_KEY) ?? "null");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const value = parsed as { defaultMultiplier?: unknown; providers?: unknown };
+      const providers: Record<string, number> = {};
+      if (value.providers && typeof value.providers === "object" && !Array.isArray(value.providers)) {
+        for (const [provider, multiplier] of Object.entries(value.providers)) {
+          const key = normalizeProviderId(provider);
+          if (key && isValidMultiplier(multiplier)) providers[key] = multiplier;
+        }
+      }
+      multiplierSnapshot = {
+        defaultMultiplier: isValidMultiplier(value.defaultMultiplier) ? value.defaultMultiplier : 1,
+        providers,
+      };
+    } else {
+      multiplierSnapshot = { defaultMultiplier: 1, providers: {} };
+    }
+  } catch {
+    multiplierSnapshot = { defaultMultiplier: 1, providers: {} };
+  }
+  return multiplierSnapshot;
+}
+
+export function savePricingMultipliers(settings: PricingMultiplierSettings): void {
+  const providers: Record<string, number> = {};
+  for (const [provider, multiplier] of Object.entries(settings.providers)) {
+    const key = normalizeProviderId(provider);
+    if (key && isValidMultiplier(multiplier)) providers[key] = multiplier;
+  }
+  multiplierSnapshot = {
+    defaultMultiplier: isValidMultiplier(settings.defaultMultiplier) ? settings.defaultMultiplier : 1,
+    providers,
+  };
+  try {
+    localStorage.setItem(MULTIPLIER_KEY, JSON.stringify(multiplierSnapshot));
+  } catch {
+    // 作者：long。隐私模式或存储配额限制不能中断计价，当前标签页仍沿用刚提交的设置。
+  }
+  customRevision++;
+}
+
+export function refreshPricingMultipliers(): void {
+  multiplierSnapshot = null;
+  customRevision++;
+}
+
+function providerMultiplier(provider: string): number {
+  const settings = loadPricingMultipliers();
+  return settings.providers[normalizeProviderId(provider)] ?? settings.defaultMultiplier;
+}
 
 // 作者：long。价格版本变化时统一失效，单次界面刷新不再为每个模型反复读取和解析同一份自定义价格。
 export function invalidateCustomPricing(): void {
@@ -636,6 +706,7 @@ function usageOfGroup(group: GroupStat): TokenUsage {
 export type RecordCost = {
   match: PriceMatch;
   cost: number;
+  multiplier: number;
   breakdown: CostBreakdown;
 };
 
@@ -650,8 +721,20 @@ export function recordCost(table: PricingTable | null, record: StoredRecord): Re
   if (!match) return null;
   const semantics = tokenSemantics(record.provider);
   const usage = usageOfRecord(record);
+  const multiplier = providerMultiplier(record.provider);
   const breakdown = calculateBreakdown(match.price, usage, semantics);
-  return { match, cost: breakdown.totalCost, breakdown };
+  scaleBreakdown(breakdown, multiplier);
+  return { match, cost: breakdown.totalCost, multiplier, breakdown };
+}
+
+function scaleBreakdown(breakdown: CostBreakdown, multiplier: number): void {
+  breakdown.uncachedCost *= multiplier;
+  breakdown.cacheReadCost *= multiplier;
+  breakdown.cacheReadSavings *= multiplier;
+  breakdown.cacheWriteCost *= multiplier;
+  breakdown.outputCost *= multiplier;
+  breakdown.reasoningCost *= multiplier;
+  breakdown.totalCost *= multiplier;
 }
 
 type GroupCostResult = {
@@ -680,7 +763,9 @@ function calculateGroupCost(table: PricingTable | null, group: GroupStat): Group
   if (!match) return null;
   const semantics = tokenSemantics(provider);
   const usage = usageOfGroup(group);
+  const multiplier = providerMultiplier(provider);
   const breakdown = calculateBreakdown(match.price, usage, semantics);
+  scaleBreakdown(breakdown, multiplier);
   return { match, cost: breakdown.totalCost, breakdown };
 }
 

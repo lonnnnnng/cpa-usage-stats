@@ -4,10 +4,13 @@ import {
   costPerToken,
   groupCostDetails,
   invalidateCustomPricing,
+  loadPricingMultipliers,
   type PricingTable,
   priceFor,
   recordCost,
+  refreshPricingMultipliers,
   removeCustomPrice,
+  savePricingMultipliers,
   setCustomPrice,
   totalCost,
 } from "../src/lib/pricing.ts";
@@ -84,7 +87,7 @@ test("pricing shares storage and calculation, but custom edits and new catalog i
   assert.equal(groupCostDetails(table, group), first);
   assert.equal(totalCost(table, [group]).cost, 2);
   assert.equal(costPerToken(table, [group]), 2 / 1_000_000);
-  assert.equal(reads, 1);
+  assert.equal(reads, 2);
   setCustomPrice("model", { input: 5, output: 6 });
   assert.equal(groupCostDetails(table, group)?.cost, 5);
   removeCustomPrice("model");
@@ -97,6 +100,46 @@ test("pricing shares storage and calculation, but custom edits and new catalog i
   const zero = { ...group, total_tokens: 0 };
   assert.equal(totalCost(replacement, [zero]).priced, 1);
   assert.equal(costPerToken(replacement, [zero]), null);
+});
+
+test("provider pricing multipliers override the default and update record estimates", () => {
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    },
+  });
+  invalidateCustomPricing();
+  refreshPricingMultipliers();
+  assert.deepEqual(loadPricingMultipliers(), { defaultMultiplier: 1, providers: {} });
+
+  const table: PricingTable = {
+    fetchedAt: 0,
+    models: { test: { openai: { input: 2, output: 3, cacheRead: 0.5 } } },
+  };
+  const record = {
+    model: "test",
+    provider: "OpenAI",
+    executor_type: "",
+    source: "",
+    input_tokens: 1000,
+    output_tokens: 0,
+    reasoning_tokens: 0,
+    cache_read_tokens: 300,
+    cached_tokens: 300,
+    cache_creation_tokens: 0,
+  } as Parameters<typeof recordCost>[1];
+  assert.equal(recordCost(table, record)?.cost, 0.00155);
+
+  savePricingMultipliers({ defaultMultiplier: 2, providers: { openai: 3.5 } });
+  const multiplied = recordCost(table, record);
+  assert.equal(multiplied?.multiplier, 3.5);
+  assert.ok(Math.abs((multiplied?.cost ?? 0) - 0.005425) < 1e-12);
+  const otherProvider = recordCost(table, { ...record, provider: "other" });
+  assert.equal(otherProvider?.multiplier, 2);
+  assert.equal(otherProvider?.cost, 0.0031);
 });
 
 test("saving a custom price re-reads another tab's pending edit", () => {
@@ -119,6 +162,7 @@ test("saving a custom price re-reads another tab's pending edit", () => {
 // 作者：long。明细与聚合必须共享旧缓存读的兼容口径，否则同一用量会出现不同费用。
 test("record pricing uses effective legacy cache reads and excludes Anthropic write fallback", () => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+  refreshPricingMultipliers();
   const table: PricingTable = {
     fetchedAt: 0,
     models: { test: { openai: { input: 2, output: 3, cacheRead: 0.5, cacheWrite: 4 } } },

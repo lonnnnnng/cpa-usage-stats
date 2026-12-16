@@ -325,6 +325,23 @@
     grid-template-columns: minmax(220px, 1.6fr) repeat(5, minmax(120px, 1fr));
     gap: 10px;
   }
+  .cpa-record-summary {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cpa-record-summary-metric {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--muted) 24%, transparent);
+    min-height: 52px;
+    justify-content: center;
+    padding: 8px 10px;
+  }
   .cpa-section-title {
     font-size: 16px;
     font-weight: 600;
@@ -343,6 +360,9 @@
     .cpa-record-filters {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
+    .cpa-record-summary {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   @media (max-width: 767px) {
     .cpa-page {
@@ -355,6 +375,9 @@
     .cpa-record-filters {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .cpa-record-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     .cpa-metric {
       padding: 16px;
     }
@@ -364,7 +387,8 @@
   }
   @media (max-width: 359px) {
     .cpa-metrics,
-    .cpa-record-filters {
+    .cpa-record-filters,
+    .cpa-record-summary {
       grid-template-columns: minmax(0, 1fr);
     }
   }

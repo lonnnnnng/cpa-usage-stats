@@ -118,6 +118,20 @@
     "loading": "模型价格更新中…",
     "failed": "价格获取失败：{{message}}",
     "manage": "价格",
+    "multiplier": {
+      "action": "设置倍率",
+      "title": "设置价格倍率",
+      "desc": "倍率只影响预估成本，不会修改模型单价或用量数据。提供商专属倍率优先于默认倍率。",
+      "default": "默认倍率",
+      "providers": "提供商倍率",
+      "provider_name": "提供商",
+      "provider_placeholder": "输入 CPA 提供商名称",
+      "provider_value": "{{provider}}倍率",
+      "add": "添加提供商",
+      "remove": "删除 {{provider}} 倍率",
+      "empty": "没有单独设置的提供商，所有模型使用默认倍率。",
+      "save": "保存倍率"
+    },
     "reset": {
       "action": "重置价格匹配",
       "title": "重置价格匹配",
@@ -182,7 +196,6 @@
       "model": "模型",
       "source": "站源",
       "mode": "模式与标记",
-      "cache_rate": "缓存命中率",
       "tokens": "Tokens",
       "data_transfer": "数据传输",
       "cost": "预估成本",
@@ -202,6 +215,8 @@
       "token_input": "输入 Token",
       "token_output": "输出 Token",
       "token_cache": "缓存读取 Token",
+      "token_uncached_input": "输入未命中缓存",
+      "token_cache_rate": "缓存命中率",
       "token_total": "总 Token",
       "first_token": "首字",
       "total_duration": "总耗时",
@@ -253,7 +268,6 @@
       "token_image_output": "图像输出",
       "token_audio_output": "音频输出",
       "token_total": "总计",
-      "token_cache_rate": "缓存命中率",
       "estimate_label": "预估费用",
       "unmatched": "未匹配",
       "failure_title": "失败响应诊断（HTTP {{status}}）",
@@ -271,9 +285,13 @@
       "page_unit": "页",
       "page_size": "每页条数"
     },
-    "advanced_filters": "高级筛选",
-    "exact_filter_hint": "Trace、会话、Selection ID 均为精确匹配；Selection ID 只在调度器上报时存在。",
-    "filter_scope": "筛选仅影响调用明细。关键词按原文包含匹配，可查模型、Key、请求/追踪/会话 ID 或失败正文。"
+    "summary": {
+      "records_value": "共 {{count}} 条记录",
+      "cost": "用量",
+      "tokens": "总 Token",
+      "input": "输入 Token",
+      "output": "输出 Token"
+    }
   },
   "storage": {
     "title": "空间占用",

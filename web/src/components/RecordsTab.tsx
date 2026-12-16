@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   Database,
-  Layers,
   RotateCcw,
   Search,
   Sigma,
@@ -13,7 +12,7 @@ import {
 import { type MouseEvent, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import {
@@ -41,13 +40,15 @@ import {
   recordTTFT,
   speedTone,
   toneTextClass,
+  uncachedInputTokens,
 } from "@/lib/metrics";
-import { type RecordCost, recordCost } from "@/lib/pricing";
+import { type RecordCost, recordCost, totalCost } from "@/lib/pricing";
 import { cn, copyToClipboard, formatBytes, formatDateTimeFull, formatDuration, maskApiKey } from "@/lib/utils";
-import type { OptionsResponse, RecordListResponse, RecordsFilters, StoredRecord } from "@/types";
+import type { DashboardData, OptionsResponse, RecordListResponse, RecordsFilters, StoredRecord } from "@/types";
 
 interface RecordsTabProps {
   data: RecordListResponse | null;
+  summary: DashboardData | null;
   loading: boolean;
   refreshing?: boolean;
   options: OptionsResponse;
@@ -132,6 +133,7 @@ function FilterSelect({
 function CostCell({ cost }: { cost: RecordCost | null }) {
   const { formatCost, formatUnitPrice } = formatters;
   if (!cost) return <span className="text-muted-foreground">-</span>;
+  const multiplierLabel = Number.isInteger(cost.multiplier) ? cost.multiplier.toFixed(1) : String(cost.multiplier);
 
   const matchLabel =
     cost.match.matchType === "custom"
@@ -145,7 +147,7 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
       <TooltipTrigger render={<div className="cursor-help" />}>
         <div className="font-semibold text-[var(--metric-cost)]">{formatCost(cost.cost)}</div>
         <div className="text-xs text-muted-foreground">
-          {formatUnitPrice(cost.match.price.input)} / {formatUnitPrice(cost.match.price.output)}
+          {formatUnitPrice(cost.match.price.input)} / {formatUnitPrice(cost.match.price.output)} ×{multiplierLabel}
         </div>
       </TooltipTrigger>
       <TooltipContent className="text-left">
@@ -176,14 +178,6 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
 function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
   const { formatNumber, formatCost } = formatters;
   const cacheRead = effectiveCacheRead(record);
-  const cacheRate = cacheHitRatePercent(
-    record.input_tokens,
-    cacheRead,
-    record.cache_creation_tokens,
-    record.provider,
-    record.executor_type,
-    record.source,
-  );
   const hasFailure = Boolean(record.failure_body) || Object.keys(record.response_headers ?? {}).length > 0;
 
   // 字段压成一行行的内联条目；长值截断并悬浮展示，避免每条记录展开后占据整屏
@@ -325,16 +319,6 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
     ...(record.audio_output_tokens != null
       ? [{ label: t("records.detail.token_audio_output"), value: formatNumber(record.audio_output_tokens) }]
       : []),
-    ...(cacheRate !== null
-      ? [
-          {
-            label: t("records.detail.token_cache_rate"),
-            color: "var(--metric-cache)",
-            value: `${cacheRate.toFixed(1)}%`,
-            emphasis: true,
-          },
-        ]
-      : []),
     {
       label: t("records.detail.token_total"),
       color: "var(--metric-total)",
@@ -355,7 +339,7 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
 
   return (
     <TableRow className="bg-muted/30 hover:bg-muted/30">
-      <TableCell colSpan={8} className="whitespace-normal px-4 py-3">
+      <TableCell colSpan={7} className="whitespace-normal px-4 py-3">
         <div className="space-y-3">
           {/* Token与费用放在最上方，保持一行，便于快速扫读 */}
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
@@ -454,6 +438,7 @@ function CompactItem({ label, value, badge }: { label: string; value: string; ba
 
 export function RecordsTab({
   data,
+  summary,
   loading,
   refreshing = false,
   options,
@@ -470,9 +455,6 @@ export function RecordsTab({
   const [expandedId, setExpandedId] = useState<number | null>(null);
   // 关键字与会话 ID 本地保留并防抖，避免每敲一个字就发一次查询
   const [keyword, setKeyword] = useState(filters.keyword);
-  const [sessionId, setSessionId] = useState(filters.sessionId);
-  const [traceId, setTraceId] = useState(filters.traceId);
-  const [selectionId, setSelectionId] = useState(filters.selectionId);
 
   const [jumpPage, setJumpPage] = useState(String(page));
 
@@ -490,25 +472,16 @@ export function RecordsTab({
       setJumpPage(String(page));
     }
   };
-  // 作者：long。把全部文本条件归一化后一次提交，避免空格反复重置页码或多个定时器覆盖彼此的条件。
+  // 作者：long。保留一个短防抖关键字，避免用户快速输入时重复扫描匹配记录。
   useEffect(() => {
     const next = {
       ...filters,
       keyword: keyword.trim(),
-      sessionId: sessionId.trim(),
-      traceId: traceId.trim(),
-      selectionId: selectionId.trim(),
     };
-    if (
-      next.keyword === filters.keyword &&
-      next.sessionId === filters.sessionId &&
-      next.traceId === filters.traceId &&
-      next.selectionId === filters.selectionId
-    )
-      return;
+    if (next.keyword === filters.keyword) return;
     const timer = setTimeout(() => onFiltersChange(next), 300);
     return () => clearTimeout(timer);
-  }, [keyword, sessionId, traceId, selectionId, filters, onFiltersChange]);
+  }, [keyword, filters, onFiltersChange]);
 
   const setFilter = (patch: Partial<RecordsFilters>) => {
     onFiltersChange({ ...filters, ...patch });
@@ -517,9 +490,6 @@ export function RecordsTab({
 
   const resetFilters = () => {
     setKeyword("");
-    setSessionId("");
-    setTraceId("");
-    setSelectionId("");
     onFiltersChange(EMPTY_FILTERS);
     onPageChange(1);
   };
@@ -527,11 +497,9 @@ export function RecordsTab({
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const items = data?.items ?? [];
+  const costSummary = totalCost(pricing.table, summary?.model_stats ?? []);
   const hasActiveFilters =
     Boolean(keyword.trim()) ||
-    Boolean(sessionId.trim()) ||
-    Boolean(traceId.trim()) ||
-    Boolean(selectionId.trim()) ||
     Boolean(filters.model) ||
     Boolean(filters.provider) ||
     Boolean(filters.apiKey) ||
@@ -541,22 +509,6 @@ export function RecordsTab({
   return (
     <Card>
       <CardHeader className="gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CardTitle className="cpa-section-title flex items-center gap-2">
-              <Layers className="size-4 text-muted-foreground" />
-              {t("records.title")}
-            </CardTitle>
-            <span className="text-xs text-muted-foreground">{t("records.count", { count: formatNumber(total) })}</span>
-          </div>
-          {hasActiveFilters && (
-            <Button variant="ghost" size="xs" className="gap-1 text-muted-foreground" onClick={resetFilters}>
-              <RotateCcw />
-              {t("records.reset_filters")}
-            </Button>
-          )}
-        </div>
-
         <div className="cpa-record-filters">
           <div className="relative">
             <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -617,40 +569,42 @@ export function RecordsTab({
             className="w-full"
           />
         </div>
-        <p className="text-xs text-muted-foreground">{t("records.filter_scope")}</p>
-        <details className="text-xs">
-          <summary className="w-fit cursor-pointer text-muted-foreground">
-            {t("records.advanced_filters")} · {[traceId, sessionId, selectionId].filter((value) => value.trim()).length}
-          </summary>
-          <div className="mt-2 grid gap-2 sm:grid-cols-3">
-            <Input
-              value={traceId}
-              onChange={(event) => setTraceId(event.target.value)}
-              placeholder="Trace ID"
-              aria-label="Trace ID"
-              className="font-mono text-xs"
-            />
-
-            <Input
-              value={selectionId}
-              onChange={(event) => setSelectionId(event.target.value)}
-              placeholder="Selection ID"
-              aria-label="Selection ID"
-              className="font-mono text-xs"
-            />
-
-            <div className="relative">
-              <Input
-                value={sessionId}
-                onChange={(event) => setSessionId(event.target.value)}
-                placeholder={t("records.filter.session_placeholder")}
-                aria-label={t("records.filter.session_placeholder")}
-                className="font-mono text-xs"
-              />
-            </div>
+        {hasActiveFilters && (
+          <div className="flex justify-end">
+            <Button variant="ghost" size="xs" className="gap-1 text-muted-foreground" onClick={resetFilters}>
+              <RotateCcw />
+              {t("records.reset_filters")}
+            </Button>
           </div>
-          <p className="mt-2 text-muted-foreground">{t("records.exact_filter_hint")}</p>
-        </details>
+        )}
+
+        <div className="cpa-record-summary" aria-live="polite">
+          <RecordSummaryMetric
+            label=""
+            value={summary ? t("records.summary.records_value", { count: formatNumber(summary.total_requests) }) : "—"}
+            className="text-[var(--metric-total)]"
+          />
+          <RecordSummaryMetric
+            label={t("records.summary.cost")}
+            value={summary && costSummary.priced > 0 ? formatters.formatCost(costSummary.cost) : "—"}
+            className="text-[var(--metric-cost)]"
+          />
+          <RecordSummaryMetric
+            label={t("records.summary.tokens")}
+            value={summary ? formatNumber(summary.total_tokens) : "—"}
+            className="text-[var(--metric-total)]"
+          />
+          <RecordSummaryMetric
+            label={t("records.summary.input")}
+            value={summary ? formatNumber(summary.input_tokens) : "—"}
+            className="text-[var(--metric-input)]"
+          />
+          <RecordSummaryMetric
+            label={t("records.summary.output")}
+            value={summary ? formatNumber(summary.output_tokens) : "—"}
+            className="text-[var(--metric-output)]"
+          />
+        </div>
       </CardHeader>
 
       <CardContent className="px-0">
@@ -672,10 +626,9 @@ export function RecordsTab({
                   <TableHead className="w-44 pl-4">{t("records.th.time")}</TableHead>
                   <TableHead className="w-52">{t("records.th.model")}</TableHead>
                   <TableHead className="w-72">{t("records.th.source")}</TableHead>
-                  <TableHead className="w-48">{t("records.th.tokens")}</TableHead>
+                  <TableHead className="w-64">{t("records.th.tokens")}</TableHead>
                   <TableHead className="w-40">{t("records.th.data_transfer")}</TableHead>
-                  <TableHead className="w-32 text-right">{t("records.th.cache_rate")}</TableHead>
-                  <TableHead className="w-32 text-right">{t("records.th.cost")}</TableHead>
+                  <TableHead className="w-36 text-right">{t("records.th.cost")}</TableHead>
                   <TableHead className="w-40 pr-4 text-right">{t("records.th.latency")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -683,7 +636,7 @@ export function RecordsTab({
                 {loading
                   ? ROW_SKELETON_KEYS.map((rowKey) => (
                       <TableRow key={rowKey}>
-                        <TableCell colSpan={8} className="px-4">
+                        <TableCell colSpan={7} className="px-4">
                           <Skeleton className="h-5 w-full" />
                         </TableCell>
                       </TableRow>
@@ -899,6 +852,9 @@ function RecordRows({
             <span className="block truncate text-muted-foreground" title={modeLabel}>
               {modeLabel}
             </span>
+            <Badge variant="outline" className="max-w-full truncate text-[10px] font-normal" title={protocolLabel}>
+              {protocolLabel}
+            </Badge>
             {aliasNote && <span className="sr-only">{aliasNote}</span>}
           </div>
         </TableCell>
@@ -909,8 +865,8 @@ function RecordRows({
             <CopyableLine parts={[{ text: record.source || "-", copyValue: record.source }]} />
           </div>
         </TableCell>
-        <TableCell className="w-48 py-2 font-mono tabular-nums">
-          <div className="grid grid-cols-2 gap-x-2 gap-y-1.5">
+        <TableCell className="w-64 py-2 font-mono tabular-nums">
+          <div className="grid grid-cols-2 gap-x-2 gap-y-2">
             <TokenMetric
               icon={ArrowDownToLine}
               label={t("records.row.token_input")}
@@ -923,6 +879,20 @@ function RecordRows({
               label={t("records.row.token_output")}
               value={record.output_tokens}
               className="text-[var(--metric-output)]"
+              formatNumber={formatNumber}
+            />
+            <TokenMetric
+              icon={ArrowDownToLine}
+              label={t("records.row.token_uncached_input")}
+              value={uncachedInputTokens(
+                record.input_tokens,
+                cacheRead,
+                record.cache_creation_tokens,
+                record.provider,
+                record.executor_type,
+                record.source,
+              )}
+              className="text-[var(--metric-write)]"
               formatNumber={formatNumber}
             />
             <TokenMetric
@@ -939,6 +909,15 @@ function RecordRows({
               className="font-semibold text-[var(--metric-total)]"
               formatNumber={formatNumber}
             />
+            <div
+              className="flex min-w-0 flex-col items-start justify-center rounded-md border border-[var(--metric-cache)]/30 bg-[var(--metric-cache)]/10 px-2 py-1"
+              title={t("metrics.cache_hint")}
+            >
+              <span className="text-[10px] text-muted-foreground">{t("records.row.token_cache_rate")}</span>
+              <span className="font-mono text-base font-bold leading-tight text-[var(--metric-cache)]">
+                {cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}
+              </span>
+            </div>
           </div>
         </TableCell>
         <TableCell className="w-40 py-2 font-mono text-xs tabular-nums">
@@ -957,17 +936,7 @@ function RecordRows({
             </div>
           </div>
         </TableCell>
-        <TableCell className="w-32 py-3 text-right font-mono text-xs tabular-nums">
-          <div className="space-y-1">
-            <div className={cacheRate === null ? "text-muted-foreground" : "font-medium text-[var(--metric-cache)]"}>
-              {cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}
-            </div>
-            <Badge variant="outline" className="max-w-full truncate text-[10px] font-normal" title={protocolLabel}>
-              {protocolLabel}
-            </Badge>
-          </div>
-        </TableCell>
-        <TableCell className="w-32 py-3 whitespace-nowrap text-right font-mono tabular-nums">
+        <TableCell className="w-36 py-3 whitespace-nowrap text-right font-mono tabular-nums">
           <CostCell cost={cost} />
         </TableCell>
         <TableCell className="w-40 py-3 pr-4 whitespace-nowrap text-right font-mono tabular-nums">
@@ -1019,9 +988,20 @@ function TokenMetric({
       title={label}
     >
       <Icon className="size-3 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 truncate">{formatNumber(value)}</span>
-      <span className="sr-only">{label}</span>
+      <span className="min-w-0 truncate text-[10px] text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-xs font-medium">{formatNumber(value)}</span>
     </span>
+  );
+}
+
+function RecordSummaryMetric({ label, value, className }: { label: string; value: string; className: string }) {
+  return (
+    <div className="cpa-record-summary-metric">
+      {label && <span className="text-xs text-muted-foreground">{label}</span>}
+      <span className={cn("truncate font-mono text-base font-semibold tabular-nums", className)} title={value}>
+        {value}
+      </span>
+    </div>
   );
 }
 

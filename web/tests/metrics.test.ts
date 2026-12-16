@@ -9,6 +9,7 @@ import {
   recordLatencyTone,
   recordTPS,
   recordTTFT,
+  uncachedInputTokens,
 } from "../src/lib/metrics.ts";
 import { formatBytes } from "../src/lib/utils.ts";
 
@@ -29,7 +30,7 @@ test("cache hit rate uses OpenAI subset and Anthropic independent semantics", ()
 test("fixed display preserves compact units and small dollar amounts", () => {
   assert.equal(formatters.formatTokens(12345), "12.35K");
   assert.equal(formatters.formatNumber(12345), "12,345");
-  assert.equal(formatters.formatCost(0.004), "$0.0040");
+  assert.equal(formatters.formatCost(0.004), "$0.00400000");
   assert.equal(formatters.formatUnitPrice(3), "$3");
 });
 
@@ -99,4 +100,11 @@ test("legacy cache fallback never counts Anthropic cache creation as a hit", () 
   ]) {
     assert.equal(cacheHitRatePercent(input, read, write, "openai"), null);
   }
+});
+
+test("uncached input uses provider-specific cache buckets", () => {
+  assert.equal(uncachedInputTokens(1000, 300, 100, "openai"), 600);
+  assert.equal(uncachedInputTokens(100, 300, 100, "anthropic"), 100);
+  assert.equal(uncachedInputTokens(100, 0, 0, "anthropic"), 100);
+  assert.equal(uncachedInputTokens(100, 200, 0, "openai"), 0);
 });

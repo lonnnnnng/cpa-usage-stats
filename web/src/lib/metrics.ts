@@ -68,6 +68,21 @@ export function cacheHitRatePercent(
   return prompt > 0 && cacheRead <= prompt ? (cacheRead / prompt) * 100 : null;
 }
 
+/** 作者：long。缓存为输入子集时扣除读写缓存，Anthropic 独立上报未命中输入桶。 */
+export function uncachedInputTokens(
+  input: number,
+  cacheRead: number,
+  cacheCreation: number,
+  provider = "",
+  executorType = "",
+  source = "",
+): number {
+  if (![input, cacheRead, cacheCreation].every(Number.isFinite) || input < 0 || cacheRead < 0 || cacheCreation < 0)
+    return 0;
+  if (classifyCacheSemantics(provider, executorType, source) === "independent") return input;
+  return Math.max(0, input - cacheRead - cacheCreation);
+}
+
 /** 作者：long。与后端旧字段兼容规则一致，Anthropic 只写缓存时 cached_tokens 不能当作读取。 */
 export function effectiveCacheRead(
   record: Pick<

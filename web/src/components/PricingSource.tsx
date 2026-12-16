@@ -1,7 +1,8 @@
-import { ChevronDown, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
+import { ChevronDown, RefreshCw, RotateCcw, Settings2, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PriceResetDialog } from "@/components/PriceResetDialog";
+import { PricingMultiplierDialog } from "@/components/PricingMultiplierDialog";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,9 +18,10 @@ import { listCustomPrices } from "@/lib/pricing";
  * 价格来源说明。成本数字是按 models.dev 列表价折算的估算值，
  * 所以这里始终展示来源与更新时间，避免被当成账单。
  */
-export function PricingSource({ pricing }: { pricing: PricingState }) {
+export function PricingSource({ pricing, providers = [] }: { pricing: PricingState; providers?: string[] }) {
   const { table, loading, error, refresh, reload } = pricing;
   const [resetOpen, setResetOpen] = useState(false);
+  const [multiplierOpen, setMultiplierOpen] = useState(false);
 
   const updatedAt = useMemo(
     () =>
@@ -76,6 +78,10 @@ export function PricingSource({ pricing }: { pricing: PricingState }) {
               <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">{customCount}</span>
             )}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setMultiplierOpen(true)}>
+            <Settings2 />
+            {t("pricing.multiplier.action")}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -87,6 +93,15 @@ export function PricingSource({ pricing }: { pricing: PricingState }) {
           reload();
           toast.success(t("pricing.reset.done", { count: removed }));
         }}
+      />
+      <PricingMultiplierDialog
+        open={multiplierOpen}
+        settings={pricing.multipliers}
+        providers={[
+          ...new Set([...providers, ...Object.values(table?.models ?? {}).flatMap((models) => Object.keys(models))]),
+        ].sort()}
+        onClose={() => setMultiplierOpen(false)}
+        onSave={pricing.saveMultipliers}
       />
     </div>
   );

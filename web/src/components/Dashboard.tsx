@@ -109,10 +109,15 @@ export function Dashboard() {
     enabled: authorized && tab === "records",
     refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
   });
+  const recordsSummaryQuery = useQuery({
+    ...definitions.summary,
+    enabled: authorized && tab === "records",
+    refetchInterval: (query) => (query.state.error instanceof UnauthorizedError ? false : interval),
+  });
   const activeQuery = tab === "records" ? recordsQuery : tab === "overview" ? summaryQuery : null;
   const error =
     authQuery.error ??
-    (tab === "records" ? optionsQuery.error : null) ??
+    (tab === "records" ? (optionsQuery.error ?? recordsSummaryQuery.error) : null) ??
     activeQuery?.error ??
     (tab === "overview" && dimension !== "model" ? dimensionQuery.error : null);
   const unauthorized = error instanceof UnauthorizedError || rejectedKey === keyFingerprint(key);
@@ -123,6 +128,7 @@ export function Dashboard() {
   const isFetching =
     authQuery.isFetching ||
     (tab === "records" && optionsQuery.isFetching) ||
+    (tab === "records" && recordsSummaryQuery.isFetching) ||
     activeQuery?.isFetching ||
     (tab === "overview" && dimension !== "model" && dimensionQuery.isFetching);
   const summary = authorized ? (summaryQuery.data ?? null) : null;
@@ -172,6 +178,7 @@ export function Dashboard() {
       await Promise.all([
         queryClient.fetchQuery({ ...definitions.options, staleTime: 0 }),
         queryClient.fetchQuery({ ...definitions.records, staleTime: 0 }),
+        queryClient.fetchQuery({ ...definitions.summary, staleTime: 0 }),
       ]);
     }
   };
@@ -326,7 +333,7 @@ export function Dashboard() {
                   : t("dashboard.key.status_missing")}
               </TooltipContent>
             </Tooltip>
-            <PricingSource pricing={pricing} />
+            <PricingSource pricing={pricing} providers={options.providers ?? []} />
           </div>
         </div>
 
@@ -352,6 +359,7 @@ export function Dashboard() {
         <TabsContent value="records">
           <RecordsTab
             data={records}
+            summary={authorized ? (recordsSummaryQuery.data ?? null) : null}
             loading={recordsLoading}
             refreshing={refreshing}
             options={options}
