@@ -132,6 +132,17 @@
       "empty": "没有单独设置的提供商，所有模型使用默认倍率。",
       "save": "保存倍率"
     },
+    "model_settings": {
+      "action": "设置模型价格",
+      "title": "设置模型价格",
+      "desc": "搜索模型并设置本地单价。输入框默认带入当前价格数据源匹配到的价格，保存后优先使用本地单价。",
+      "search": "搜索或输入模型名称",
+      "source_price": "当前价格来源 {{provider}}，输入 {{input}}，输出 {{output}} / 100 万 Token",
+      "no_source_price": "当前价格数据源没有匹配单价，编辑时需手动填写。",
+      "select": "选用",
+      "edit": "编辑此模型单价",
+      "custom_price": "当前已设置本地单价，提供商 {{provider}}，输入 {{input}}，输出 {{output}} / 100 万 Token"
+    },
     "reset": {
       "action": "重置价格匹配",
       "title": "重置价格匹配",
@@ -167,7 +178,8 @@
       "reasoning_placeholder": "缺省等于输出单价",
       "similar": "相近模型（点击填入单价）",
       "invalid": "请输入有效的非负输入与输出单价",
-      "remove": "清除自定义价格"
+      "remove": "清除自定义价格",
+      "saved": "模型价格已保存"
     }
   },
   "records": {

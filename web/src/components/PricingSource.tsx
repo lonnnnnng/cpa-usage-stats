@@ -1,6 +1,8 @@
-import { ChevronDown, RefreshCw, RotateCcw, Settings2, Sparkles } from "lucide-react";
+import { ChevronDown, RefreshCw, RotateCcw, Settings2, Sparkles, Tag } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { CustomPriceModal } from "@/components/CustomPriceModal";
+import { ModelPriceSettingsDialog } from "@/components/ModelPriceSettingsDialog";
 import { PriceResetDialog } from "@/components/PriceResetDialog";
 import { PricingMultiplierDialog } from "@/components/PricingMultiplierDialog";
 import { Button } from "@/components/ui/button";
@@ -12,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { PricingState } from "@/hooks/use-pricing";
 import { t } from "@/lib/messages";
-import { listCustomPrices } from "@/lib/pricing";
+import { listCustomPrices, priceFor, suggestPrices } from "@/lib/pricing";
 
 /**
  * 价格来源说明。成本数字是按 models.dev 列表价折算的估算值，
@@ -22,6 +24,8 @@ export function PricingSource({ pricing, providers = [] }: { pricing: PricingSta
   const { table, loading, error, refresh, reload } = pricing;
   const [resetOpen, setResetOpen] = useState(false);
   const [multiplierOpen, setMultiplierOpen] = useState(false);
+  const [modelPriceOpen, setModelPriceOpen] = useState(false);
+  const [editingModel, setEditingModel] = useState<string | null>(null);
 
   const updatedAt = useMemo(
     () =>
@@ -37,6 +41,7 @@ export function PricingSource({ pricing, providers = [] }: { pricing: PricingSta
 
   // 自定义价存在 localStorage，改动后由 reload() 触发重渲染，这里直接读即可。
   const customCount = Object.keys(listCustomPrices()).length;
+  const currentModelMatch = editingModel ? priceFor(table, { model: editingModel }) : null;
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -82,6 +87,10 @@ export function PricingSource({ pricing, providers = [] }: { pricing: PricingSta
             <Settings2 />
             {t("pricing.multiplier.action")}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setModelPriceOpen(true)}>
+            <Tag />
+            {t("pricing.model_settings.action")}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -103,6 +112,30 @@ export function PricingSource({ pricing, providers = [] }: { pricing: PricingSta
         onClose={() => setMultiplierOpen(false)}
         onSave={pricing.saveMultipliers}
       />
+      <ModelPriceSettingsDialog
+        open={modelPriceOpen}
+        table={table}
+        onClose={() => setModelPriceOpen(false)}
+        onSelect={(modelName) => {
+          setModelPriceOpen(false);
+          setEditingModel(modelName);
+        }}
+      />
+      {editingModel && (
+        <CustomPriceModal
+          open
+          modelName={editingModel}
+          currentPrice={currentModelMatch?.price}
+          suggestions={suggestPrices(table, { model: editingModel })}
+          isCustom={currentModelMatch?.matchType === "custom"}
+          onClose={() => setEditingModel(null)}
+          onSaved={() => {
+            setEditingModel(null);
+            reload();
+            toast.success(t("pricing.dialog.saved"));
+          }}
+        />
+      )}
     </div>
   );
 }

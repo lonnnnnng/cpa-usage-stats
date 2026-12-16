@@ -583,22 +583,27 @@ export function RecordsTab({
           <RecordSummaryMetric
             label=""
             value={summary ? t("records.summary.records_value", { count: formatNumber(summary.total_requests) }) : "—"}
+            valueClass="text-[var(--metric-cache)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.cost")}
             value={summary && costSummary.priced > 0 ? formatters.formatCost(costSummary.cost) : "—"}
+            valueClass="text-[var(--metric-cost)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.tokens")}
             value={summary ? formatNumber(summary.total_tokens) : "—"}
+            valueClass="text-[var(--metric-total)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.input")}
             value={summary ? formatNumber(summary.input_tokens) : "—"}
+            valueClass="text-[var(--metric-input)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.output")}
             value={summary ? formatNumber(summary.output_tokens) : "—"}
+            valueClass="text-[var(--metric-output)]"
           />
         </div>
       </CardHeader>
@@ -778,8 +783,6 @@ function RecordRows({
   onToggle: () => void;
 }) {
   const { formatNumber } = formatters;
-  const protocol = classifyRequestProtocol(record.provider, record.executor_type, record.source);
-  const protocolLabel = t(`records.row.protocol_${protocol}`);
   const cacheRead = effectiveCacheRead(record);
   const ttft = recordTTFT(record);
   const cacheRate = cacheHitRatePercent(
@@ -801,10 +804,7 @@ function RecordRows({
           .filter(Boolean)
           .join(" · ")
       : "";
-  const modeLabel = [
-    record.stream ? t("records.detail.stream") : t("records.detail.non_stream"),
-    record.generate ? t("records.detail.generate") : t("records.detail.not_generate"),
-  ].join(" · ");
+  const streamLabel = record.stream ? t("records.detail.stream") : t("records.detail.non_stream");
 
   return (
     <>
@@ -845,12 +845,9 @@ function RecordRows({
             <span className="block truncate text-muted-foreground" title={record.reasoning_effort || undefined}>
               {record.reasoning_effort || "-"}
             </span>
-            <span className="block truncate text-muted-foreground" title={modeLabel}>
-              {modeLabel}
+            <span className="block truncate text-muted-foreground" title={streamLabel}>
+              {streamLabel}
             </span>
-            <Badge variant="outline" className="max-w-full truncate text-[10px] font-normal" title={protocolLabel}>
-              {protocolLabel}
-            </Badge>
             {aliasNote && <span className="sr-only">{aliasNote}</span>}
           </div>
         </TableCell>
@@ -993,11 +990,11 @@ function TokenMetric({
   );
 }
 
-function RecordSummaryMetric({ label, value }: { label: string; value: string }) {
+function RecordSummaryMetric({ label, value, valueClass }: { label: string; value: string; valueClass: string }) {
   return (
     <div className="cpa-record-summary-metric">
       {label && <span className="text-xs text-muted-foreground">{label}</span>}
-      <span className="truncate font-mono text-sm font-medium tabular-nums text-foreground" title={value}>
+      <span className={cn("truncate font-mono text-sm font-medium tabular-nums", valueClass)} title={value}>
         {value}
       </span>
     </div>

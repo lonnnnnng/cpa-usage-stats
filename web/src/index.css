@@ -326,17 +326,18 @@
     gap: 10px;
   }
   .cpa-record-summary {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: flex-start;
+    column-gap: 24px;
+    row-gap: 8px;
   }
   .cpa-record-summary-metric {
-    display: flex;
+    display: inline-flex;
     min-width: 0;
-    flex-direction: column;
-    gap: 4px;
-    min-height: 52px;
-    justify-content: center;
+    align-items: baseline;
+    gap: 6px;
   }
   .cpa-section-title {
     font-size: 16px;
@@ -356,9 +357,6 @@
     .cpa-record-filters {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
-    .cpa-record-summary {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
   }
   @media (max-width: 767px) {
     .cpa-page {
@@ -371,9 +369,6 @@
     .cpa-record-filters {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .cpa-record-summary {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
     .cpa-metric {
       padding: 16px;
     }
@@ -383,8 +378,7 @@
   }
   @media (max-width: 359px) {
     .cpa-metrics,
-    .cpa-record-filters,
-    .cpa-record-summary {
+    .cpa-record-filters {
       grid-template-columns: minmax(0, 1fr);
     }
   }
