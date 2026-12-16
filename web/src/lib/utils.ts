@@ -15,9 +15,11 @@ export function formatPercent(pct: number): string {
   return `${pct.toFixed(1)}%`;
 }
 
-/** 作者：long。文件占用与请求/响应体共用 1024 进位，避免同一页面出现不同换算口径。 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+/** 作者：long。文件占用与请求/响应体共用 1024 进位，精度参数只供调用明细固定三位小数。 */
+export function formatBytes(bytes: number, fractionDigits?: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return fractionDigits === undefined ? "0 B" : `${(0).toFixed(fractionDigits)} B`;
+  }
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unit = 0;
@@ -25,7 +27,13 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit++;
   }
-  return `${unit === 0 || value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+  const formatted =
+    fractionDigits === undefined
+      ? unit === 0 || value >= 100
+        ? value.toFixed(0)
+        : value.toFixed(1)
+      : value.toFixed(fractionDigits);
+  return `${formatted} ${units[unit]}`;
 }
 
 const DISPLAY_TIME_ZONE = "Asia/Shanghai";

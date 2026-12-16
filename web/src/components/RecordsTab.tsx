@@ -943,16 +943,16 @@ function RecordRows({
         </TableCell>
         <TableCell className="w-40 py-2 font-mono text-xs tabular-nums">
           <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">{t("records.row.request_body")}</span>
+            <div className="flex items-center gap-1">
+              <span className="text-muted-foreground">{t("records.row.request_body")}:</span>
               <span className="text-[var(--metric-input)]">
-                {record.request_body_bytes == null ? "—" : formatBytes(record.request_body_bytes)}
+                {record.request_body_bytes == null ? "—" : formatBytes(record.request_body_bytes, 3)}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">{t("records.row.response_body")}</span>
+            <div className="flex items-center gap-1">
+              <span className="text-muted-foreground">{t("records.row.response_body")}:</span>
               <span className="text-[var(--metric-output)]">
-                {record.response_body_bytes == null ? "—" : formatBytes(record.response_body_bytes)}
+                {record.response_body_bytes == null ? "—" : formatBytes(record.response_body_bytes, 3)}
               </span>
             </div>
           </div>

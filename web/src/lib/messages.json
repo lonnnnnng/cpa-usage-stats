@@ -205,8 +205,8 @@
       "token_total": "总 Token",
       "first_token": "首字",
       "total_duration": "总耗时",
-      "request_body": "请求",
-      "response_body": "响应",
+      "request_body": "请求大小",
+      "response_body": "响应大小",
       "tps": "TPS"
     },
     "detail": {
