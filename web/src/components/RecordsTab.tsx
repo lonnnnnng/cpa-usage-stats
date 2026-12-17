@@ -14,6 +14,7 @@ import { type MouseEvent, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,6 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PricingState } from "@/hooks/use-pricing";
+import { failureDetails } from "@/lib/failure-reason";
 import { formatters } from "@/lib/format";
 import { t } from "@/lib/messages";
 import {
@@ -146,8 +148,8 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<div className="cursor-help" />}>
-        <div className="font-semibold text-[var(--metric-cost)]">{formatCost(cost.cost)}</div>
-        <div className="text-xs text-muted-foreground">
+        <div className="text-xs font-semibold text-[var(--metric-cost)]">{formatCost(cost.cost)}</div>
+        <div className="truncate text-[10px] text-muted-foreground">
           {formatUnitPrice(cost.match.price.input)} / {formatUnitPrice(cost.match.price.output)} ×{multiplierLabel}
         </div>
       </TooltipTrigger>
@@ -176,10 +178,9 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
   );
 }
 
-function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
+function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
   const { formatNumber, formatCost } = formatters;
   const cacheRead = effectiveCacheRead(record);
-  const hasFailure = Boolean(record.failure_body) || Object.keys(record.response_headers ?? {}).length > 0;
 
   // 字段压成一行行的内联条目；长值截断并悬浮展示，避免每条记录展开后占据整屏
   const metaItems: { label: string; value: string; badge?: boolean }[] = [
@@ -339,62 +340,29 @@ function DetailRow({ record, cost }: { record: StoredRecord; cost: RecordCost | 
   ];
 
   return (
-    <TableRow className="bg-muted/30 hover:bg-muted/30">
-      <TableCell colSpan={7} className="whitespace-normal px-4 py-3">
-        <div className="space-y-3">
-          {/* Token与费用放在最上方，保持一行，便于快速扫读 */}
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
-            {tokenItems.map((item) => (
-              <span key={item.label} className="inline-flex items-baseline gap-1 text-xs">
-                <span className="text-muted-foreground">{item.label}</span>
-                <span
-                  className={cn("font-mono tabular-nums", item.emphasis && "font-semibold")}
-                  style={{ color: item.color }}
-                >
-                  {item.value}
-                </span>
-              </span>
-            ))}
-          </div>
+    <div className="min-w-0 space-y-3">
+      {/* Token与费用放在最上方，保持一行，便于快速扫读 */}
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
+        {tokenItems.map((item) => (
+          <span key={item.label} className="inline-flex items-baseline gap-1 text-xs">
+            <span className="text-muted-foreground">{item.label}</span>
+            <span
+              className={cn("font-mono tabular-nums", item.emphasis && "font-semibold")}
+              style={{ color: item.color }}
+            >
+              {item.value}
+            </span>
+          </span>
+        ))}
+      </div>
 
-          {/* 其余元信息一行一项，固定标签列让值左对齐 */}
-          <div className="grid gap-1.5 border-t pt-2.5">
-            {metaItems.map((item) => (
-              <CompactItem key={item.label} label={item.label} value={item.value} badge={item.badge} />
-            ))}
-          </div>
-
-          {hasFailure && (
-            <details className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2">
-              <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-destructive">
-                <AlertCircle className="size-3.5" />
-                {t("records.detail.failure_title", { status: record.status_code || 500 })}
-              </summary>
-              <div className="mt-2 space-y-2">
-                {record.failure_body && (
-                  <pre className="max-h-56 overflow-auto rounded-md bg-background p-2.5 font-mono text-xs whitespace-pre-wrap break-all">
-                    {record.failure_body}
-                  </pre>
-                )}
-                {record.response_headers && Object.keys(record.response_headers).length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 font-mono text-xs">
-                    {Object.entries(record.response_headers).map(([name, values]) => (
-                      <span
-                        key={name}
-                        className="inline-flex max-w-full min-w-0 items-baseline gap-1 rounded-md border bg-background px-2 py-0.5 whitespace-normal"
-                      >
-                        <span className="shrink-0 font-semibold">{name}:</span>
-                        <span className="min-w-0 break-all text-muted-foreground">{values.join(", ")}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-        </div>
-      </TableCell>
-    </TableRow>
+      {/* 其余元信息一行一项，固定标签列让值左对齐 */}
+      <div className="grid gap-1.5 border-t pt-2.5">
+        {metaItems.map((item) => (
+          <CompactItem key={item.label} label={item.label} value={item.value} badge={item.badge} />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -453,7 +421,6 @@ export function RecordsTab({
   pricing,
 }: RecordsTabProps) {
   const { formatNumber } = formatters;
-  const [expandedId, setExpandedId] = useState<number | null>(null);
   // 关键字与会话 ID 本地保留并防抖，避免每敲一个字就发一次查询
   const [keyword, setKeyword] = useState(filters.keyword);
 
@@ -624,12 +591,12 @@ export function RecordsTab({
             <Table className="min-w-[1360px] table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-44 pl-4">{t("records.th.time")}</TableHead>
-                  <TableHead className="w-52">{t("records.th.model")}</TableHead>
-                  <TableHead className="w-72">{t("records.th.source")}</TableHead>
-                  <TableHead className="w-64">{t("records.th.tokens")}</TableHead>
-                  <TableHead className="w-40">{t("records.th.data_transfer")}</TableHead>
-                  <TableHead className="w-36 text-right">{t("records.th.cost")}</TableHead>
+                  <TableHead className="w-48 pl-4">{t("records.th.time")}</TableHead>
+                  <TableHead className="w-56">{t("records.th.model")}</TableHead>
+                  <TableHead className="w-[296px]">{t("records.th.source")}</TableHead>
+                  <TableHead className="w-[268px]">{t("records.th.tokens")}</TableHead>
+                  <TableHead className="w-32">{t("records.th.data_transfer")}</TableHead>
+                  <TableHead className="w-28 text-right">{t("records.th.cost")}</TableHead>
                   <TableHead className="w-40 pr-4 text-right">{t("records.th.latency")}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -643,20 +610,10 @@ export function RecordsTab({
                       </TableRow>
                     ))
                   : items.map((record) => {
-                      const expanded = expandedId === record.id;
                       const cost = recordCost(pricing.table, record);
                       const throughput = recordTPS(record)?.toFixed(1) ?? null;
 
-                      return (
-                        <RecordRows
-                          key={record.id}
-                          record={record}
-                          cost={cost}
-                          expanded={expanded}
-                          throughput={throughput}
-                          onToggle={() => setExpandedId(expanded ? null : record.id)}
-                        />
-                      );
+                      return <RecordRow key={record.id} record={record} cost={cost} throughput={throughput} />;
                     })}
               </TableBody>
             </Table>
@@ -769,18 +726,14 @@ export function RecordsTab({
   );
 }
 
-function RecordRows({
+function RecordRow({
   record,
   cost,
-  expanded,
   throughput,
-  onToggle,
 }: {
   record: StoredRecord;
   cost: RecordCost | null;
-  expanded: boolean;
   throughput: string | null;
-  onToggle: () => void;
 }) {
   const { formatNumber } = formatters;
   const cacheRead = effectiveCacheRead(record);
@@ -805,39 +758,59 @@ function RecordRows({
           .join(" · ")
       : "";
   const streamLabel = record.stream ? t("records.detail.stream") : t("records.detail.non_stream");
+  // 作者：long。完整记录和失败诊断都在弹框打开，列表行始终保留三行以内。
+  const [detailView, setDetailView] = useState<"record" | "failure" | null>(null);
+  const status = record.status_code > 0 ? `HTTP ${record.status_code}` : undefined;
+  const failureReason = record.failed ? failureDetails(record).join(" · ") : "";
 
   return (
     <>
       <TableRow
         tabIndex={0}
-        onClick={onToggle}
+        onClick={() => setDetailView("record")}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
+          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
           event.preventDefault();
-          onToggle();
+          setDetailView("record");
         }}
-        aria-expanded={expanded}
+        aria-haspopup="dialog"
         className={cn(
           "cursor-pointer",
           record.failed ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted/40",
-          "aria-expanded:bg-muted/40",
         )}
       >
-        <TableCell className="w-44 py-3 pl-4 font-mono text-xs text-muted-foreground">
-          <div className="space-y-1">
+        <TableCell className="pl-4 font-mono text-xs text-muted-foreground">
+          <div className="space-y-0.5">
             <div className="truncate whitespace-nowrap" title={formatDateTimeFull(record.requested_at)}>
               {formatDateTimeFull(record.requested_at)}
             </div>
             <Badge
               variant={record.failed ? "destructive" : "success"}
               className="w-fit max-w-full truncate border text-[11px] font-normal"
-              title={String(record.status_code || (record.failed ? 500 : 200))}
+              title={status}
             >
-              {record.failed ? t("records.row.status_failed") : t("records.row.status_success")}
+              {record.failed
+                ? [t("records.row.status_failed"), status ?? t("records.detail.unknown_status")].join(" · ")
+                : t("records.row.status_success")}
             </Badge>
+            {record.failed && (
+              <button
+                type="button"
+                className="flex min-w-0 max-w-full items-center gap-1 text-left text-[11px] leading-4 text-destructive hover:underline focus-visible:outline-2 focus-visible:outline-destructive"
+                aria-label={t("records.detail.failure_action")}
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setDetailView("failure");
+                }}
+              >
+                <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{failureReason || t("records.detail.failure_action")}</span>
+              </button>
+            )}
           </div>
         </TableCell>
-        <TableCell className="w-52 py-3 font-medium">
+        <TableCell className="font-medium">
           <div className="min-w-0 space-y-0.5 text-xs">
             <span className="block truncate text-sm" title={record.model}>
               {record.model}
@@ -851,15 +824,15 @@ function RecordRows({
             {aliasNote && <span className="sr-only">{aliasNote}</span>}
           </div>
         </TableCell>
-        <TableCell className="w-72 py-3 font-mono text-xs text-muted-foreground">
+        <TableCell className="font-mono text-xs text-muted-foreground">
           <div className="min-w-0 space-y-0.5">
             <CopyableLine parts={[{ text: record.provider || "-", copyValue: record.provider }]} />
             <CopyableLine parts={[{ text: record.base_url || "-", copyValue: record.base_url }]} />
             <CopyableLine parts={[{ text: record.source || "-", copyValue: record.source }]} />
           </div>
         </TableCell>
-        <TableCell className="w-64 py-2 font-mono tabular-nums">
-          <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+        <TableCell className="font-mono tabular-nums">
+          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
             <TokenMetric
               icon={ArrowDownToLine}
               label={t("records.row.token_input")}
@@ -910,13 +883,13 @@ function RecordRows({
               <span className="min-w-0 truncate text-[10px] text-muted-foreground">
                 {t("records.row.token_cache_rate")}
               </span>
-              <span className="min-w-0 truncate text-xs font-medium tabular-nums">
+              <span className="min-w-0 truncate text-xs font-medium tabular-nums text-success">
                 {cacheRate === null ? "—" : `${cacheRate.toFixed(1)}%`}
               </span>
             </div>
           </div>
         </TableCell>
-        <TableCell className="w-40 py-2 font-mono text-xs tabular-nums">
+        <TableCell className="font-mono text-[10px] tabular-nums">
           <div className="space-y-1">
             <div className="flex items-center gap-1">
               <span className="text-muted-foreground">{t("records.row.request_body")}:</span>
@@ -932,10 +905,10 @@ function RecordRows({
             </div>
           </div>
         </TableCell>
-        <TableCell className="w-36 py-3 whitespace-nowrap text-right font-mono tabular-nums">
+        <TableCell className="whitespace-nowrap text-right font-mono tabular-nums">
           <CostCell cost={cost} />
         </TableCell>
-        <TableCell className="w-40 py-3 pr-4 whitespace-nowrap text-right font-mono tabular-nums">
+        <TableCell className="pr-4 whitespace-nowrap text-right font-mono tabular-nums">
           <div className="space-y-1 text-xs">
             <div
               title={t("metrics.ttft_hint")}
@@ -960,7 +933,51 @@ function RecordRows({
           </div>
         </TableCell>
       </TableRow>
-      {expanded && <DetailRow record={record} cost={cost} />}
+      <Dialog open={detailView !== null} onOpenChange={(open) => !open && setDetailView(null)}>
+        <DialogContent className="min-w-0 sm:max-w-3xl">
+          {detailView === "failure" ? (
+            <FailureDetails record={record} reason={failureReason} status={status} />
+          ) : (
+            <>
+              <DialogTitle>{t("records.title")}</DialogTitle>
+              <RecordDetails record={record} cost={cost} />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function FailureDetails({ record, reason, status }: { record: StoredRecord; reason: string; status?: string }) {
+  return (
+    <>
+      <DialogTitle>
+        {t("records.detail.failure_title", { status: status ?? t("records.detail.unknown_status") })}
+      </DialogTitle>
+      <DialogDescription className="line-clamp-2 wrap-anywhere">
+        {reason || t("records.detail.failure_unknown")}
+      </DialogDescription>
+      <div className="min-w-0 space-y-3">
+        {record.failure_body && (
+          <pre className="max-h-[55dvh] overflow-auto rounded-md bg-muted/50 p-3 font-mono text-xs whitespace-pre-wrap break-all">
+            {record.failure_body}
+          </pre>
+        )}
+        {record.response_headers && Object.keys(record.response_headers).length > 0 && (
+          <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+            {Object.entries(record.response_headers).map(([name, values]) => (
+              <span
+                key={name}
+                className="inline-flex max-w-full min-w-0 items-baseline gap-1 rounded-md border bg-background px-2 py-0.5 whitespace-normal"
+              >
+                <span className="shrink-0 font-semibold">{name}:</span>
+                <span className="min-w-0 break-all text-muted-foreground">{values.join(", ")}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
     </>
   );
 }

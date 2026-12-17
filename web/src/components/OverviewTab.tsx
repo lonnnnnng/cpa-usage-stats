@@ -40,13 +40,14 @@ import {
 } from "@/lib/metrics";
 import { groupCostDetails, type ModelPrice, type PriceSuggestion, suggestPrices, totalCost } from "@/lib/pricing";
 import { formatBytes, formatDuration, formatPercent } from "@/lib/utils";
-import type { DashboardData, GroupStat } from "@/types";
+import type { DashboardData, GroupStat, TimeRange } from "@/types";
 
 /** 概览拆成多个页签后，每块内容都吃同一份 summary，由 Dashboard 按页签分发。 */
 interface OverviewSectionProps {
   summary: DashboardData | null;
   loading: boolean;
   pricing: PricingState;
+  range: TimeRange;
   dimension: UsageDimension;
   onDimensionChange: (value: UsageDimension) => void;
   dimensionGroups: GroupStat[];
@@ -118,6 +119,7 @@ export function OverviewSummary({
   summary,
   loading,
   pricing,
+  range,
   dimension,
   onDimensionChange,
   dimensionGroups,
@@ -127,7 +129,7 @@ export function OverviewSummary({
   const [metric, setMetric] = useState<UsageMetric>("tokens");
 
   const models = summary?.model_stats ?? [];
-  const hourly = summary?.bucket === "hour";
+  const hourly = range === "today" || range === "yesterday";
   const costs = totalCost(pricing.table, models);
   const dropped = summary?.dropped_records ?? 0;
 
@@ -284,7 +286,7 @@ export function OverviewSummary({
 
       {/* 第一排：用量走势 + 维度分布（窄屏自动上下排列） */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="flex flex-col lg:col-span-2">
+        <Card className="flex min-w-0 flex-col lg:col-span-2">
           <CardHeader className="pb-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="cpa-section-title flex items-center gap-2">
@@ -294,7 +296,7 @@ export function OverviewSummary({
             </div>
           </CardHeader>
           <CardContent className="pt-2">
-            {loading ? <Skeleton className="h-88 w-full" /> : <UsageTimeChart summary={summary} />}
+            {loading ? <Skeleton className="h-88 w-full" /> : <UsageTimeChart summary={summary} range={range} />}
           </CardContent>
         </Card>
 

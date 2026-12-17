@@ -51,7 +51,7 @@ export function Dashboard() {
   const { key, source, setKey, clear } = useManagementKey();
   const pricing = usePricing();
 
-  const [tab, setTab] = useState<TabKey>("overview");
+  const [tab, setTab] = useState<TabKey>("records");
   const [dimension, setDimension] = useState<UsageDimension>("model");
   const [range, setRange] = useState<TimeRange>("today");
   const [filters, setFilters] = useState<RecordsFilters>(EMPTY_FILTERS);
@@ -251,8 +251,8 @@ export function Dashboard() {
           aria-label={t("dashboard.navigation")}
           className="w-full justify-start border-b group-data-horizontal/tabs:h-11"
         >
-          <TabsTrigger value="overview">{t("dashboard.tabs.overview")}</TabsTrigger>
           <TabsTrigger value="records">{t("dashboard.tabs.records")}</TabsTrigger>
+          <TabsTrigger value="overview">{t("dashboard.tabs.overview")}</TabsTrigger>
           <TabsTrigger value="storage">{t("dashboard.tabs.storage")}</TabsTrigger>
         </TabsList>
         <div className="cpa-toolbar">
@@ -347,8 +347,9 @@ export function Dashboard() {
           )}
           <OverviewSummary
             summary={summary}
-            loading={loading}
+            loading={loading || summaryQuery.isPlaceholderData}
             pricing={pricing}
+            range={range}
             dimension={dimension}
             onDimensionChange={setDimension}
             dimensionGroups={authorized ? (dimensionQuery.data?.groups ?? []) : []}
