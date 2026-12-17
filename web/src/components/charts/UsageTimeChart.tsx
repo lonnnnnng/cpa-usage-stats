@@ -94,33 +94,19 @@ export function UsageTimeChart({ summary, range, className }: UsageTimeChartProp
                 />
               }
             />
-            {hourly ? (
-              <Line
-                dataKey="tokens"
-                yAxisId="tokens"
-                type="monotone"
-                stroke="var(--color-tokens)"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4 }}
-                isAnimationActive={false}
-              />
-            ) : (
-              <Bar
-                dataKey="tokens"
-                yAxisId="tokens"
-                fill="var(--color-tokens)"
-                radius={[3, 3, 0, 0]}
-                maxBarSize={32}
-                isAnimationActive={false}
-              />
-            )}
+            <Bar
+              dataKey="tokens"
+              yAxisId="tokens"
+              fill="var(--color-tokens)"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={32}
+              isAnimationActive={false}
+            />
             <Line
               dataKey="requests"
               yAxisId="requests"
               type={hourly ? "monotone" : "linear"}
               stroke="var(--color-requests)"
-              strokeDasharray={hourly ? "5 3" : undefined}
               strokeWidth={2}
               dot={hourly ? false : { r: 2, fill: "var(--color-requests)" }}
               activeDot={{ r: 4 }}
@@ -132,11 +118,11 @@ export function UsageTimeChart({ summary, range, className }: UsageTimeChartProp
       {/* 作者：long。图例标明各自的坐标轴，方便对照不同单位。 */}
       <div className="flex h-6 shrink-0 items-center justify-center gap-4 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
-          <span className={hourly ? "w-4 border-t-2 border-chart-1" : "h-3 w-2 rounded-xs bg-chart-1"} />
+          <span className="h-3 w-2 rounded-xs bg-chart-1" />
           {t("overview.trend.tokens_legend")}
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className={cn("w-4 border-t-2 border-chart-2", hourly && "border-dashed")} />
+          <span className="w-4 border-t-2 border-chart-2" />
           {t("overview.trend.requests_legend")}
         </span>
       </div>
