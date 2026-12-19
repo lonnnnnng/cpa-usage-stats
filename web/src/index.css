@@ -322,22 +322,65 @@
   }
   .cpa-record-filters {
     display: grid;
-    grid-template-columns: minmax(220px, 1.6fr) repeat(5, minmax(120px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 1120px;
+  }
+  .cpa-record-filter-scroll {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .cpa-record-filter-control {
+    height: 36px;
+    min-width: 0;
+    font-size: 12px;
+  }
+  .cpa-record-range-filter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    min-width: 0;
+    height: 36px;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+    border: 1px solid var(--input);
+    border-radius: 8px;
+    background: var(--card);
+    padding: 0 5px;
+  }
+  .cpa-record-range-input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 11px;
+    box-shadow: none;
+  }
+  .cpa-record-range-input:focus-visible {
+    border-color: transparent;
+    box-shadow: none;
   }
   .cpa-record-summary {
     display: flex;
-    flex-wrap: wrap;
+    min-width: 0;
     align-items: baseline;
     justify-content: flex-start;
-    column-gap: 24px;
-    row-gap: 8px;
+    gap: 14px;
+    white-space: nowrap;
   }
   .cpa-record-summary-metric {
     display: inline-flex;
     min-width: 0;
     align-items: baseline;
     gap: 6px;
+  }
+  .cpa-record-summary-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
   }
   .cpa-section-title {
     font-size: 16px;
@@ -354,9 +397,6 @@
     .cpa-metrics {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
-    .cpa-record-filters {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
   }
   @media (max-width: 767px) {
     .cpa-page {
@@ -365,8 +405,7 @@
     :root[data-cpa-embedded] .cpa-page {
       padding-top: 12px;
     }
-    .cpa-metrics,
-    .cpa-record-filters {
+    .cpa-metrics {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .cpa-metric {
@@ -377,8 +416,7 @@
     }
   }
   @media (max-width: 359px) {
-    .cpa-metrics,
-    .cpa-record-filters {
+    .cpa-metrics {
       grid-template-columns: minmax(0, 1fr);
     }
   }

@@ -204,6 +204,7 @@
       "key_label": "客户端 Key",
       "auth_label": "凭据",
       "status_label": "执行结果",
+      "time_range": "时间区间",
       "start_time": "开始时间",
       "end_time": "结束时间"
     },
@@ -306,6 +307,8 @@
     },
     "summary": {
       "records_value": "共 {{count}} 条记录",
+      "success_value": "{{count}} 条成功",
+      "failure_value": "{{count}} 条失败",
       "cost": "用量",
       "tokens": "总 Token",
       "input": "输入 Token",

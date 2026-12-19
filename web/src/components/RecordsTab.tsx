@@ -148,6 +148,42 @@ function FilterSelect({
   );
 }
 
+/** 统一成一个时间区间控件，开始和结束值仍分别提交给后端，避免两套筛选条件在视觉上占两列。 */
+function TimeRangeFilter({
+  startTime,
+  endTime,
+  onChange,
+}: {
+  startTime: string;
+  endTime: string;
+  onChange: (patch: Partial<RecordsFilters>) => void;
+}) {
+  return (
+    <fieldset className="cpa-record-range-filter">
+      <legend className="sr-only">{t("records.filter.time_range")}</legend>
+      <Input
+        type="datetime-local"
+        value={startTime}
+        onChange={(event) => onChange({ startTime: event.target.value })}
+        aria-label={t("records.filter.start_time")}
+        title={t("records.filter.start_time")}
+        className="cpa-record-filter-control cpa-record-range-input"
+      />
+      <span className="text-muted-foreground" aria-hidden="true">
+        —
+      </span>
+      <Input
+        type="datetime-local"
+        value={endTime}
+        onChange={(event) => onChange({ endTime: event.target.value })}
+        aria-label={t("records.filter.end_time")}
+        title={t("records.filter.end_time")}
+        className="cpa-record-filter-control cpa-record-range-input"
+      />
+    </fieldset>
+  );
+}
+
 /** 单条字段：标签 + 值 + 复制。长值默认单行截断，完整内容交给原生 title。 */
 function CostCell({ cost }: { cost: RecordCost | null }) {
   const { formatCost, formatUnitPrice } = formatters;
@@ -537,109 +573,91 @@ export function RecordsTab({
   return (
     <Card>
       <CardHeader className="gap-3">
-        <div className="cpa-record-filters">
-          <div className="relative">
-            <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-              placeholder={t("records.search_placeholder")}
-              aria-label={t("common.search")}
-              className="pl-8"
+        <div className="cpa-record-filter-scroll">
+          <div className="cpa-record-filters">
+            <div className="relative min-w-0">
+              <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+                placeholder={t("records.search_placeholder")}
+                aria-label={t("common.search")}
+                className="cpa-record-filter-control pl-8"
+              />
+            </div>
+
+            <TimeRangeFilter startTime={filters.startTime ?? ""} endTime={filters.endTime ?? ""} onChange={setFilter} />
+
+            <FilterSelect
+              value={filters.model}
+              onChange={(value) => setFilter({ model: value })}
+              label={t("records.filter.model_label")}
+              allLabel={t("records.filter.model_all")}
+              options={options.models.map((model) => ({ value: model, label: model }))}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            <FilterSelect
+              value={filters.provider}
+              onChange={(value) => setFilter({ provider: value })}
+              label={t("records.filter.provider_label")}
+              allLabel={t("records.filter.provider_all")}
+              options={options.providers.map((provider) => ({ value: provider, label: provider }))}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            <FilterSelect
+              value={filters.apiKey}
+              onChange={(value) => setFilter({ apiKey: value })}
+              label={t("records.filter.key_label")}
+              allLabel={t("records.filter.key_all")}
+              options={options.api_keys.map((key) => ({ value: key, label: maskApiKey(key) }))}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            <FilterSelect
+              value={filters.authId}
+              onChange={(value) => setFilter({ authId: value })}
+              label={t("records.filter.auth_label")}
+              allLabel={t("records.filter.auth_all")}
+              options={options.auths.map((auth) => ({ value: auth, label: auth }))}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            <FilterSelect
+              value={selectedStatus === "all" ? "" : selectedStatus}
+              onChange={(value) => {
+                if (value.startsWith("failed:")) {
+                  setFilter({ status: "failed", statusCode: value.slice("failed:".length) });
+                } else {
+                  setFilter({ status: (value || "all") as RecordsFilters["status"], statusCode: "" });
+                }
+              }}
+              label={t("records.filter.status_label")}
+              allLabel={t("records.filter.status_all")}
+              options={statusOptions}
+              className="cpa-record-filter-control w-full min-w-0"
             />
           </div>
-
-          <FilterSelect
-            value={filters.model}
-            onChange={(value) => setFilter({ model: value })}
-            label={t("records.filter.model_label")}
-            allLabel={t("records.filter.model_all")}
-            options={options.models.map((model) => ({ value: model, label: model }))}
-            className="w-full"
-          />
-
-          <FilterSelect
-            value={filters.provider}
-            onChange={(value) => setFilter({ provider: value })}
-            label={t("records.filter.provider_label")}
-            allLabel={t("records.filter.provider_all")}
-            options={options.providers.map((provider) => ({ value: provider, label: provider }))}
-            className="w-full"
-          />
-
-          <FilterSelect
-            value={filters.apiKey}
-            onChange={(value) => setFilter({ apiKey: value })}
-            label={t("records.filter.key_label")}
-            allLabel={t("records.filter.key_all")}
-            options={options.api_keys.map((key) => ({ value: key, label: maskApiKey(key) }))}
-            className="w-full"
-          />
-
-          <FilterSelect
-            value={filters.authId}
-            onChange={(value) => setFilter({ authId: value })}
-            label={t("records.filter.auth_label")}
-            allLabel={t("records.filter.auth_all")}
-            options={options.auths.map((auth) => ({ value: auth, label: auth }))}
-            className="w-full"
-          />
-
-          <FilterSelect
-            value={selectedStatus === "all" ? "" : selectedStatus}
-            onChange={(value) => {
-              if (value.startsWith("failed:")) {
-                setFilter({ status: "failed", statusCode: value.slice("failed:".length) });
-              } else {
-                setFilter({ status: (value || "all") as RecordsFilters["status"], statusCode: "" });
-              }
-            }}
-            label={t("records.filter.status_label")}
-            allLabel={t("records.filter.status_all")}
-            options={statusOptions}
-            className="w-full"
-          />
-          <Input
-            type="datetime-local"
-            value={filters.startTime ?? ""}
-            onChange={(event) => setFilter({ startTime: event.target.value })}
-            aria-label={t("records.filter.start_time")}
-            title={t("records.filter.start_time")}
-            className="w-full"
-          />
-          <Input
-            type="datetime-local"
-            value={filters.endTime ?? ""}
-            onChange={(event) => setFilter({ endTime: event.target.value })}
-            aria-label={t("records.filter.end_time")}
-            title={t("records.filter.end_time")}
-            className="w-full"
-          />
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            variant="outline"
-            size="xs"
-            className="gap-1 text-destructive"
-            disabled={!apiKey || !data || cleanup.isPending}
-            onClick={() => setClearOpen(true)}
-          >
-            <Trash2 />
-            {t("records.clear_results")}
-          </Button>
-          {hasActiveFilters && (
-            <Button variant="ghost" size="xs" className="gap-1 text-muted-foreground" onClick={resetFilters}>
-              <RotateCcw />
-              {t("records.reset_filters")}
-            </Button>
-          )}
         </div>
 
         <div className="cpa-record-summary" aria-live="polite">
           <RecordSummaryMetric
             label=""
-            value={summary ? t("records.summary.records_value", { count: formatNumber(summary.total_requests) }) : "—"}
+            value={data ? t("records.summary.records_value", { count: formatNumber(total) }) : "—"}
+            valueClass="text-[var(--metric-requests)]"
+          />
+          <RecordSummaryMetric
+            label=""
+            value={
+              summary ? t("records.summary.success_value", { count: formatNumber(summary.success_requests) }) : "—"
+            }
             valueClass="text-[var(--metric-cache)]"
+          />
+          <RecordSummaryMetric
+            label=""
+            value={summary ? t("records.summary.failure_value", { count: formatNumber(summary.failed_requests) }) : "—"}
+            valueClass="text-[var(--metric-output)]"
           />
           <RecordSummaryMetric
             label={t("records.summary.cost")}
@@ -661,6 +679,24 @@ export function RecordsTab({
             value={summary ? formatNumber(summary.output_tokens) : "—"}
             valueClass="text-[var(--metric-output)]"
           />
+          <div className="cpa-record-summary-actions">
+            {hasActiveFilters && (
+              <Button variant="ghost" size="xs" className="gap-1 text-muted-foreground" onClick={resetFilters}>
+                <RotateCcw />
+                {t("records.reset_filters")}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="xs"
+              className="gap-1 text-destructive"
+              disabled={!apiKey || !data || cleanup.isPending}
+              onClick={() => setClearOpen(true)}
+            >
+              <Trash2 />
+              {t("records.clear_results")}
+            </Button>
+          </div>
         </div>
       </CardHeader>
 
