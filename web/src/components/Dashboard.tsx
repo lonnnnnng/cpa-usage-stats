@@ -161,6 +161,7 @@ export function Dashboard() {
     failure_status_codes: [],
   };
   const empty = !summaryQuery.isPlaceholderData && summary !== null && summary.total_requests === 0;
+  const hasCustomTime = tab === "records" && Boolean(filters.startTime || filters.endTime);
 
   const changeFilters = useCallback((next: RecordsFilters) => {
     setFilters(next);
@@ -277,10 +278,12 @@ export function Dashboard() {
           <div className="flex flex-wrap items-center gap-3">
             {/* 作者：long。时间筛选独立于主页签，视觉层级与 CPA 工作台保持一致。 */}
             <Tabs
-              value={range}
+              value={hasCustomTime ? null : range}
               onValueChange={(value) => {
                 if (!value) return;
                 setRange(value as TimeRange);
+                // 作者：long。选择预设时清除明细自定义边界，避免界面显示今日却继续使用上一次的自定义时间。
+                if (hasCustomTime) setFilters((current) => ({ ...current, startTime: "", endTime: "" }));
                 setPage(1);
               }}
               className="shrink-0 gap-0"
@@ -376,9 +379,10 @@ export function Dashboard() {
 
         <TabsContent value="records">
           <RecordsTab
-            data={records}
-            summary={authorized ? (recordsSummaryQuery.data ?? null) : null}
-            loading={recordsLoading}
+            // 作者：long。时间切换时不让旧区间的明细或汇总充当新结果，避免用户误清理。
+            data={recordsQuery.isPlaceholderData ? null : records}
+            summary={authorized && !recordsSummaryQuery.isPlaceholderData ? (recordsSummaryQuery.data ?? null) : null}
+            loading={recordsLoading || recordsQuery.isPlaceholderData}
             refreshing={refreshing}
             options={options}
             apiKey={key}

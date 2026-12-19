@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { TimeRangeFilter } from "@/components/TimeRangeFilter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -145,42 +146,6 @@ function FilterSelect({
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-/** 统一成一个时间区间控件，开始和结束值仍分别提交给后端，避免两套筛选条件在视觉上占两列。 */
-function TimeRangeFilter({
-  startTime,
-  endTime,
-  onChange,
-}: {
-  startTime: string;
-  endTime: string;
-  onChange: (patch: Partial<RecordsFilters>) => void;
-}) {
-  return (
-    <fieldset className="cpa-record-range-filter">
-      <legend className="sr-only">{t("records.filter.time_range")}</legend>
-      <Input
-        type="datetime-local"
-        value={startTime}
-        onChange={(event) => onChange({ startTime: event.target.value })}
-        aria-label={t("records.filter.start_time")}
-        title={t("records.filter.start_time")}
-        className="cpa-record-filter-control cpa-record-range-input"
-      />
-      <span className="text-muted-foreground" aria-hidden="true">
-        —
-      </span>
-      <Input
-        type="datetime-local"
-        value={endTime}
-        onChange={(event) => onChange({ endTime: event.target.value })}
-        aria-label={t("records.filter.end_time")}
-        title={t("records.filter.end_time")}
-        className="cpa-record-filter-control cpa-record-range-input"
-      />
-    </fieldset>
   );
 }
 

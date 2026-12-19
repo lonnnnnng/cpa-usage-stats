@@ -4,9 +4,15 @@ CPA Management Center theme tokens and visual conventions are adapted from
 https://github.com/router-for-me/Cli-Proxy-API-Management-Center
 (commit d4c948e95278cd73f8b9f9a1d949bb43f90cdd3d).
 
+The records time range picker uses react-datepicker and date-fns.
+
 MIT License
 
 Copyright (c) 2026 Router-For.ME
+
+Copyright (c) 2014-2025 HackerOne Inc and individual contributors (react-datepicker)
+
+Copyright (c) 2021 Sasha Koss and Lesha Koss (date-fns) https://kossnocorp.mit-license.org
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
