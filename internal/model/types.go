@@ -195,19 +195,21 @@ type ResourceRoute struct {
 
 // UsageFilter represents query filter parameters.
 type UsageFilter struct {
-	StartTime *time.Time
-	EndTime   *time.Time
-	Model     string
-	Provider  string
-	APIKey    string
-	AuthID    string
-	Session   string
-	Trace     string
-	Selection string
-	Failed    *bool
-	Keyword   string
-	Page      int
-	PageSize  int
+	StartTime  *time.Time
+	EndTime    *time.Time
+	Model      string
+	Provider   string
+	APIKey     string
+	AuthID     string
+	Session    string
+	Trace      string
+	Selection  string
+	Failed     *bool
+	StatusCode *int
+	Keyword    string
+	// StartTime/EndTime 可由明细页的自定义时间区间提供，优先于 range 的日历范围。
+	Page     int
+	PageSize int
 }
 
 // RuntimeStats carries counters that live outside the database.
@@ -350,10 +352,11 @@ type RecordListResponse struct {
 
 // OptionsResponse lists distinct filter values for dashboard dropdowns.
 type OptionsResponse struct {
-	Models    []string `json:"models"`
-	Providers []string `json:"providers"`
-	APIKeys   []string `json:"api_keys"`
-	Auths     []string `json:"auths"`
+	Models             []string `json:"models"`
+	Providers          []string `json:"providers"`
+	APIKeys            []string `json:"api_keys"`
+	Auths              []string `json:"auths"`
+	FailureStatusCodes []int    `json:"failure_status_codes"`
 }
 
 // StorageStats reports database file usage for the dashboard's storage tab.

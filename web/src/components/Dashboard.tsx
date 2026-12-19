@@ -1,11 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChartColumn, KeyRound, RefreshCw } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyDialog } from "@/components/KeyDialog";
 import { OverviewSummary } from "@/components/OverviewTab";
 import { PricingSource } from "@/components/PricingSource";
 import { RecordsTab } from "@/components/RecordsTab";
-import { StorageTab } from "@/components/StorageTab";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,14 +20,15 @@ import { dimensionQueryOptions, usageQueryOptions } from "@/lib/usage-queries";
 import { cn } from "@/lib/utils";
 import type { RecordsFilters, TimeRange } from "@/types";
 
-type TabKey = "overview" | "records" | "storage";
+type TabKey = "overview" | "records";
 
-const PAGE_SIZE_OPTIONS = [15, 30, 50, 100];
+const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100, 200];
 
 const RANGE_OPTIONS: TimeRange[] = ["today", "yesterday", "7d", "30d", "all"];
 
 const REFRESH_OPTIONS = [
   { value: "0", labelKey: "dashboard.auto_refresh.off" },
+  { value: "5", labelKey: "dashboard.auto_refresh.5" },
   { value: "10", labelKey: "dashboard.auto_refresh.10" },
   { value: "30", labelKey: "dashboard.auto_refresh.30" },
   { value: "60", labelKey: "dashboard.auto_refresh.60" },
@@ -43,8 +43,14 @@ const EMPTY_FILTERS: RecordsFilters = {
   traceId: "",
   selectionId: "",
   status: "all",
+  statusCode: "",
   keyword: "",
+  startTime: "",
+  endTime: "",
 };
+
+const AUTO_REFRESH_STORAGE_KEY = "cpa-usage-stats:auto-refresh";
+const PAGE_SIZE_STORAGE_KEY = "cpa-usage-stats:page-size";
 
 export function Dashboard() {
   const { formatNumber } = formatters;
@@ -56,9 +62,15 @@ export function Dashboard() {
   const [range, setRange] = useState<TimeRange>("today");
   const [filters, setFilters] = useState<RecordsFilters>(EMPTY_FILTERS);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
-  // 默认每 10 秒保留一次最新快照，用户仍可切换为关闭或其它频率。
-  const [autoRefresh, setAutoRefresh] = useState("10");
+  const [pageSize, setPageSize] = useState(() => {
+    const stored = typeof window === "undefined" ? 0 : Number(window.localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
+    return PAGE_SIZE_OPTIONS.includes(stored) ? stored : 20;
+  });
+  // 默认每 5 秒刷新一次，并保存用户选择，刷新页面后继续使用相同频率。作者：long
+  const [autoRefresh, setAutoRefresh] = useState(() => {
+    const stored = typeof window === "undefined" ? null : window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY);
+    return REFRESH_OPTIONS.some((option) => option.value === stored) ? (stored ?? "5") : "5";
+  });
   const [keyDialogOpen, setKeyDialogOpen] = useState(false);
   // 输入密钥后先保持弹窗，等这一轮请求成功再自动关闭，失败则原地显示错误
   const [savingKey, setSavingKey] = useState(false);
@@ -75,6 +87,14 @@ export function Dashboard() {
   }, [key]);
 
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (typeof window !== "undefined") window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, autoRefresh);
+  }, [autoRefresh]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") window.localStorage.setItem(PAGE_SIZE_STORAGE_KEY, String(pageSize));
+  }, [pageSize]);
   const definitions = usageQueryOptions(key, range, filters, page, pageSize, rejectCurrentKey);
   // 作者：long。首屏只读取内存统计确认管理鉴权，不先扫描历史筛选选项。
   const authQuery = useQuery({ ...definitions.stats, enabled: Boolean(key) });
@@ -138,6 +158,7 @@ export function Dashboard() {
     providers: [],
     api_keys: [],
     auths: [],
+    failure_status_codes: [],
   };
   const empty = !summaryQuery.isPlaceholderData && summary !== null && summary.total_requests === 0;
 
@@ -161,9 +182,7 @@ export function Dashboard() {
       if (!stillCurrent()) return;
       setRejectedKey(null);
     }
-    if (tab === "storage") {
-      await queryClient.invalidateQueries({ queryKey: definitions.storageKey });
-    } else if (tab === "overview") {
+    if (tab === "overview") {
       await queryClient.fetchQuery({
         ...usageQueryOptions(key, range, EMPTY_FILTERS, 1, pageSize, rejectCurrentKey, true).summary,
         staleTime: 0,
@@ -253,9 +272,8 @@ export function Dashboard() {
         >
           <TabsTrigger value="records">{t("dashboard.tabs.records")}</TabsTrigger>
           <TabsTrigger value="overview">{t("dashboard.tabs.overview")}</TabsTrigger>
-          <TabsTrigger value="storage">{t("dashboard.tabs.storage")}</TabsTrigger>
         </TabsList>
-        <div className="cpa-toolbar">
+        <div className="cpa-toolbar justify-start">
           <div className="flex flex-wrap items-center gap-3">
             {/* 作者：long。时间筛选独立于主页签，视觉层级与 CPA 工作台保持一致。 */}
             <Tabs
@@ -292,8 +310,7 @@ export function Dashboard() {
                 ))}
               </SelectContent>
             </Select>
-          </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+
             <Button
               variant="default"
               size="sm"
@@ -364,6 +381,8 @@ export function Dashboard() {
             loading={recordsLoading}
             refreshing={refreshing}
             options={options}
+            apiKey={key}
+            range={range}
             filters={filters}
             onFiltersChange={changeFilters}
             page={page}
@@ -376,10 +395,6 @@ export function Dashboard() {
             pageSizeOptions={PAGE_SIZE_OPTIONS}
             pricing={pricing}
           />
-        </TabsContent>
-
-        <TabsContent value="storage">
-          <StorageTab apiKey={key} authorized={authorized} onUnauthorized={rejectCurrentKey} />
         </TabsContent>
       </Tabs>
 

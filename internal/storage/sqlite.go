@@ -160,6 +160,15 @@ func serializeFailureHeaders(failed bool, headers http.Header) string {
 	return string(b)
 }
 
+// normalizeHTTPStatusCode 只保留 CPA 明确提供的标准 HTTP 状态码，避免把
+// 上游 SDK 的内部错误编号误标成 HTTP 状态并进入筛选项。作者：long
+func normalizeHTTPStatusCode(value int) int {
+	if value >= 100 && value <= 599 {
+		return value
+	}
+	return 0
+}
+
 // Storage handles SQLite persistent storage.
 type Storage struct {
 	db         *sql.DB
@@ -453,7 +462,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			r.Latency.Milliseconds(),
 			r.TTFT.Milliseconds(),
 			r.Failed,
-			r.Failure.StatusCode,
+			normalizeHTTPStatusCode(r.Failure.StatusCode),
 			errorType,
 			failureBody,
 			serializeFailureHeaders(r.Failed, r.ResponseHeaders),
@@ -548,6 +557,14 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 			clauses = append(clauses, "failed = 0")
 		}
 	}
+	if filter.StatusCode != nil {
+		if *filter.StatusCode == 0 {
+			clauses = append(clauses, "(status_code = 0 OR status_code < 100 OR status_code > 599)")
+		} else {
+			clauses = append(clauses, "status_code = ?")
+			args = append(args, *filter.StatusCode)
+		}
+	}
 	if filter.Keyword != "" {
 		// 作者：long。搜索框表示字面子串，模型名中的下划线和输入的百分号不能扩大成SQL通配符。
 		kw := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(filter.Keyword) + "%"
@@ -616,7 +633,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 	if pageSize <= 0 {
 		pageSize = 20
 	}
-	pageSize = min(pageSize, 100)
+	pageSize = min(pageSize, 200)
 	// 作者：long。超末页只返回总数与空数组，保持原分页契约并避免 OFFSET 溢出。
 	if total == 0 || int64(page-1) > (total-1)/int64(pageSize) {
 		return &model.RecordListResponse{Total: total, Page: page, PageSize: pageSize, Items: []model.StoredRecord{}}, nil
@@ -728,6 +745,34 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 	}, nil
 }
 
+// DeleteFilter 删除当前明细查询条件命中的全部记录。分页参数不参与删除，
+// 这样“清理查询结果”不会只删除当前页而留下同一条件的其它记录。作者：long
+func (s *Storage) DeleteFilter(filter model.UsageFilter) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	where, args := buildWhere(filter)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("begin delete transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.Exec("DELETE FROM usage_records "+where, args...)
+	if err != nil {
+		return 0, fmt.Errorf("delete records: %w", err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count deleted records: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit delete transaction: %w", err)
+	}
+	if deleted > 0 {
+		s.overviewCache().changed(false)
+	}
+	return deleted, nil
+}
+
 // GetOptions returns distinct non-empty filter values for dashboard dropdowns.
 func (s *Storage) GetOptions() (*model.OptionsResponse, error) {
 	s.mu.RLock()
@@ -764,6 +809,22 @@ func (s *Storage) GetOptions() (*model.OptionsResponse, error) {
 	}
 	if resp.Auths, err = distinct("auth_id"); err != nil {
 		return nil, fmt.Errorf("query auth options: %w", err)
+	}
+	rows, err := s.db.Query("SELECT DISTINCT CASE WHEN status_code BETWEEN 100 AND 599 THEN status_code ELSE 0 END FROM usage_records WHERE failed = 1 ORDER BY 1")
+	if err != nil {
+		return nil, fmt.Errorf("query failure status options: %w", err)
+	}
+	defer rows.Close()
+	resp.FailureStatusCodes = []int{}
+	for rows.Next() {
+		var statusCode int
+		if err := rows.Scan(&statusCode); err != nil {
+			return nil, fmt.Errorf("scan failure status option: %w", err)
+		}
+		resp.FailureStatusCodes = append(resp.FailureStatusCodes, statusCode)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate failure status options: %w", err)
 	}
 	return resp, nil
 }

@@ -186,6 +186,29 @@ func TestDeleteRangeRemovesOnlySelectedInterval(t *testing.T) {
 	}
 }
 
+func TestDeleteFilterIgnoresPagination(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.InsertBatch([]model.UsageRecord{
+		{RequestID: "same-a", Model: "target", RequestedAt: time.Now()},
+		{RequestID: "same-b", Model: "target", RequestedAt: time.Now()},
+		{RequestID: "other", Model: "other", RequestedAt: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := s.DeleteFilter(model.UsageFilter{Model: "target", Page: 2, PageSize: 1})
+	if err != nil || deleted != 2 {
+		t.Fatalf("DeleteFilter = %d, %v; want 2", deleted, err)
+	}
+	remaining, err := s.GetRecords(model.UsageFilter{})
+	if err != nil || remaining.Total != 1 || remaining.Items[0].RequestID != "other" {
+		t.Fatalf("remaining = %+v, %v", remaining, err)
+	}
+}
+
 // TestLegacySchemaUpgraded verifies that a database created by an older plugin
 // keeps its rows and has the missing columns added on open, instead of being
 // dropped and rebuilt.

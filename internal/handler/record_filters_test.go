@@ -83,6 +83,12 @@ func TestRecordsEveryFilterAndCombinations(t *testing.T) {
 	if query(map[string][]string{"range": {"all"}, "failed": {"false"}}).Total != 1 {
 		t.Fatal("success status filter incorrect")
 	}
+	if query(map[string][]string{"range": {"all"}, "status_code": {"0"}}).Total != 8 {
+		t.Fatal("unknown failure status filter incorrect")
+	}
+	if response := Handle(s, nil, model.ManagementRequest{Path: APIBasePath + "/records", Query: map[string][]string{"status_code": {"99"}}}, 90, model.RuntimeStats{}); response.StatusCode != 400 {
+		t.Fatal("non-HTTP status code accepted")
+	}
 	options, err := s.GetOptions()
 	if err != nil {
 		t.Fatal(err)

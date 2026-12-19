@@ -19,6 +19,7 @@
       "label": "时间范围"
     },
     "auto_refresh": {
+      "5": "每 5 秒",
       "10": "每 10 秒",
       "30": "每 30 秒",
       "60": "每 60 秒",
@@ -195,13 +196,16 @@
       "status_all": "全部执行结果",
       "status_success": "执行成功",
       "status_failed": "执行失败",
+      "status_unknown": "未知状态码",
       "auth_all": "全部凭据",
       "session_placeholder": "会话 ID",
       "model_label": "模型",
       "provider_label": "提供商",
       "key_label": "客户端 Key",
       "auth_label": "凭据",
-      "status_label": "执行结果"
+      "status_label": "执行结果",
+      "start_time": "开始时间",
+      "end_time": "结束时间"
     },
     "th": {
       "time": "时间",
@@ -306,7 +310,14 @@
       "tokens": "总 Token",
       "input": "输入 Token",
       "output": "输出 Token"
-    }
+    },
+    "clear_results": "清理查询结果",
+    "clearing": "清理中...",
+    "clear_title": "清理当前查询结果？",
+    "clear_desc": "将删除当前时间范围和筛选条件命中的全部调用明细，删除后无法恢复。",
+    "clear_confirm": "确认清理",
+    "cleared": "已清理 {{count}} 条用量记录",
+    "clear_failed": "清理失败：{{message}}"
   },
   "storage": {
     "title": "空间占用",

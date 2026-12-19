@@ -168,6 +168,7 @@ export interface OptionsResponse {
   providers: string[];
   api_keys: string[];
   auths: string[];
+  failure_status_codes: number[];
 }
 
 /** Database file usage reported by the storage endpoint. */
@@ -210,5 +211,8 @@ export interface RecordsFilters {
   traceId: string;
   selectionId: string;
   status: "all" | "success" | "failed";
+  statusCode?: string;
   keyword: string;
+  startTime?: string;
+  endTime?: string;
 }

@@ -270,6 +270,7 @@ func (p *Instance) handleManagementRegister() ([]byte, error) {
 		Routes: []model.ManagementRoute{
 			{Method: http.MethodGet, Path: handler.APIBasePath + "/summary", Description: "用量聚合统计"},
 			{Method: http.MethodGet, Path: handler.APIBasePath + "/records", Description: "调用明细分页"},
+			{Method: http.MethodPost, Path: handler.APIBasePath + "/records/clear", Description: "清理当前筛选结果"},
 			{Method: http.MethodGet, Path: handler.APIBasePath + "/options", Description: "筛选下拉选项"},
 			{Method: http.MethodGet, Path: handler.APIBasePath + "/stats", Description: "运行时计数（丢弃记录、队列压力）"},
 			{Method: http.MethodGet, Path: handler.APIBasePath + "/storage", Description: "数据库空间占用"},
@@ -299,7 +300,7 @@ func (p *Instance) handleManagementHandle(payload []byte) ([]byte, error) {
 
 	// 清理前先独占实例并停止 worker，确保已排队记录全部落盘后再删除，
 	// 避免清理刚结束又被异步写回。清理完成后立即恢复 worker。作者：long
-	if req.Path == handler.APIBasePath+"/storage/clear" {
+	if req.Path == handler.APIBasePath+"/storage/clear" || req.Path == handler.APIBasePath+"/records/clear" {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.worker != nil {

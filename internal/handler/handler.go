@@ -27,7 +27,10 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 		return jsonError(http.StatusServiceUnavailable, "storage_unavailable", "usage storage is not initialized")
 	}
 
-	filter, hourly := parseFilter(req.Query)
+	filter, hourly, filterErr := parseFilter(req.Query)
+	if filterErr != nil {
+		return jsonError(http.StatusBadRequest, "invalid_filter", filterErr.Error())
+	}
 	if strings.HasSuffix(req.Path, "/records") || strings.HasSuffix(req.Path, "/summary") {
 		switch strings.TrimSpace(req.Query.Get("failed")) {
 		case "", "true", "false", "1", "0":
@@ -82,6 +85,18 @@ func Handle(store *storage.Storage, html []byte, req model.ManagementRequest, re
 			return jsonError(http.StatusInternalServerError, "query_records_failed", err.Error())
 		}
 		return jsonOK(records)
+	case "/records/clear":
+		if req.Method != http.MethodPost {
+			return jsonError(http.StatusMethodNotAllowed, "method_not_allowed", "use POST")
+		}
+		deleted, err := store.DeleteFilter(filter)
+		if err != nil {
+			return jsonError(http.StatusInternalServerError, "clear_failed", err.Error())
+		}
+		if err := store.Vacuum(); err != nil {
+			return jsonError(http.StatusInternalServerError, "clear_reclaim_failed", err.Error())
+		}
+		return jsonOK(model.StorageCleanupResponse{DeletedRecords: deleted})
 	case "/options":
 		options, err := store.GetOptions()
 		if err != nil {
@@ -172,11 +187,16 @@ func htmlResponse(body []byte) model.ManagementResponse {
 
 // parseFilter maps query params to a filter. range is one of today,
 // yesterday, 7d, 30d or all (default); today/yesterday get hourly trends.
-func parseFilter(q map[string][]string) (model.UsageFilter, bool) {
-	return parseFilterAt(q, time.Now())
+func parseFilter(q map[string][]string) (model.UsageFilter, bool, error) {
+	return parseFilterAtWithError(q, time.Now())
 }
 
 func parseFilterAt(q map[string][]string, now time.Time) (model.UsageFilter, bool) {
+	filter, hourly, _ := parseFilterAtWithError(q, now)
+	return filter, hourly
+}
+
+func parseFilterAtWithError(q map[string][]string, now time.Time) (model.UsageFilter, bool, error) {
 	get := func(key string) string {
 		if v := q[key]; len(v) > 0 {
 			return strings.TrimSpace(v[0])
@@ -200,6 +220,43 @@ func parseFilterAt(q map[string][]string, now time.Time) (model.UsageFilter, boo
 		f := failed == "true" || failed == "1"
 		filter.Failed = &f
 	}
+	if statusCode := get("status_code"); statusCode != "" {
+		value, err := strconv.Atoi(statusCode)
+		if err != nil || (value != 0 && (value < 100 || value > 599)) {
+			return model.UsageFilter{}, false, fmt.Errorf("status_code must be 0 or an HTTP status from 100 to 599")
+		}
+		filter.StatusCode = &value
+		failed := true
+		filter.Failed = &failed
+	}
+
+	parseTime := func(key string) (*time.Time, error) {
+		value := get(key)
+		if value == "" {
+			return nil, nil
+		}
+		parsed, err := time.ParseInLocation("2006-01-02T15:04", value, timezone.BusinessLocation)
+		if err != nil {
+			return nil, fmt.Errorf("%s must use YYYY-MM-DDTHH:mm", key)
+		}
+		return &parsed, nil
+	}
+	customStart, err := parseTime("start_time")
+	if err != nil {
+		return model.UsageFilter{}, false, err
+	}
+	customEnd, err := parseTime("end_time")
+	if err != nil {
+		return model.UsageFilter{}, false, err
+	}
+	if customStart != nil || customEnd != nil {
+		if customStart != nil && customEnd != nil && !customStart.Before(*customEnd) {
+			return model.UsageFilter{}, false, fmt.Errorf("start_time must be earlier than end_time")
+		}
+		filter.StartTime = customStart
+		filter.EndTime = customEnd
+		return filter, false, nil
+	}
 
 	today, _ := timezone.DayBounds(now)
 	daysBack := func(n int) *time.Time {
@@ -217,7 +274,7 @@ func parseFilterAt(q map[string][]string, now time.Time) (model.UsageFilter, boo
 	case "30d":
 		filter.StartTime = daysBack(29)
 	}
-	return filter, hourly
+	return filter, hourly, nil
 }
 
 func jsonOK(data any) model.ManagementResponse {

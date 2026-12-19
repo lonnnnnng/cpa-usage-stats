@@ -1,3 +1,4 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -9,12 +10,21 @@ import {
   RotateCcw,
   Search,
   Sigma,
+  Trash2,
 } from "lucide-react";
 import { type MouseEvent, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,6 +41,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { PricingState } from "@/hooks/use-pricing";
+import { clearRecords } from "@/lib/api";
 import { failureDetails } from "@/lib/failure-reason";
 import { formatters } from "@/lib/format";
 import { t } from "@/lib/messages";
@@ -50,6 +61,8 @@ import { cn, copyToClipboard, formatBytes, formatDateTimeFull, formatDuration, m
 import type { DashboardData, OptionsResponse, RecordListResponse, RecordsFilters, StoredRecord } from "@/types";
 
 interface RecordsTabProps {
+  apiKey: string;
+  range: string;
   data: RecordListResponse | null;
   summary: DashboardData | null;
   loading: boolean;
@@ -74,7 +87,10 @@ const EMPTY_FILTERS: RecordsFilters = {
   traceId: "",
   selectionId: "",
   status: "all",
+  statusCode: "",
   keyword: "",
+  startTime: "",
+  endTime: "",
 };
 
 const ROW_SKELETON_KEYS = ["row-a", "row-b", "row-c", "row-d", "row-e"];
@@ -406,6 +422,8 @@ function CompactItem({ label, value, badge }: { label: string; value: string; ba
 }
 
 export function RecordsTab({
+  apiKey,
+  range,
   data,
   summary,
   loading,
@@ -421,10 +439,12 @@ export function RecordsTab({
   pricing,
 }: RecordsTabProps) {
   const { formatNumber } = formatters;
+  const queryClient = useQueryClient();
   // 关键字与会话 ID 本地保留并防抖，避免每敲一个字就发一次查询
   const [keyword, setKeyword] = useState(filters.keyword);
 
   const [jumpPage, setJumpPage] = useState(String(page));
+  const [clearOpen, setClearOpen] = useState(false);
 
   useEffect(() => {
     setJumpPage(String(page));
@@ -462,6 +482,34 @@ export function RecordsTab({
     onPageChange(1);
   };
 
+  const cleanup = useMutation({
+    mutationFn: () =>
+      clearRecords(apiKey, {
+        range,
+        model: filters.model,
+        provider: filters.provider,
+        apiKey: filters.apiKey,
+        authId: filters.authId,
+        sessionId: filters.sessionId,
+        traceId: filters.traceId,
+        selectionId: filters.selectionId,
+        failed: filters.status === "all" ? "" : filters.status === "failed" ? "true" : "false",
+        statusCode: filters.statusCode ?? "",
+        keyword: filters.keyword,
+        startTime: filters.startTime,
+        endTime: filters.endTime,
+      }),
+    onSuccess: ({ deleted_records }) => {
+      setClearOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["usage"], predicate: (query) => query.queryKey[2] !== "stats" });
+      toast.success(t("records.cleared", { count: formatNumber(deleted_records) }));
+    },
+    onError: (error: Error) => {
+      setClearOpen(false);
+      toast.error(t("records.clear_failed", { message: error.message }));
+    },
+  });
+
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const items = data?.items ?? [];
@@ -472,7 +520,19 @@ export function RecordsTab({
     Boolean(filters.provider) ||
     Boolean(filters.apiKey) ||
     Boolean(filters.authId) ||
-    filters.status !== "all";
+    filters.status !== "all" ||
+    Boolean(filters.statusCode) ||
+    Boolean(filters.startTime) ||
+    Boolean(filters.endTime);
+  const statusOptions = [
+    { value: "success", label: t("records.filter.status_success") },
+    { value: "failed", label: t("records.filter.status_failed") },
+    ...(options.failure_status_codes ?? []).map((statusCode) => ({
+      value: `failed:${statusCode}`,
+      label: statusCode === 0 ? t("records.filter.status_unknown") : `HTTP ${statusCode}`,
+    })),
+  ];
+  const selectedStatus = filters.statusCode ? `failed:${filters.statusCode}` : filters.status;
 
   return (
     <Card>
@@ -526,25 +586,54 @@ export function RecordsTab({
           />
 
           <FilterSelect
-            value={filters.status === "all" ? "" : filters.status}
-            onChange={(value) => setFilter({ status: (value || "all") as RecordsFilters["status"] })}
+            value={selectedStatus === "all" ? "" : selectedStatus}
+            onChange={(value) => {
+              if (value.startsWith("failed:")) {
+                setFilter({ status: "failed", statusCode: value.slice("failed:".length) });
+              } else {
+                setFilter({ status: (value || "all") as RecordsFilters["status"], statusCode: "" });
+              }
+            }}
             label={t("records.filter.status_label")}
             allLabel={t("records.filter.status_all")}
-            options={[
-              { value: "success", label: t("records.filter.status_success") },
-              { value: "failed", label: t("records.filter.status_failed") },
-            ]}
+            options={statusOptions}
+            className="w-full"
+          />
+          <Input
+            type="datetime-local"
+            value={filters.startTime ?? ""}
+            onChange={(event) => setFilter({ startTime: event.target.value })}
+            aria-label={t("records.filter.start_time")}
+            title={t("records.filter.start_time")}
+            className="w-full"
+          />
+          <Input
+            type="datetime-local"
+            value={filters.endTime ?? ""}
+            onChange={(event) => setFilter({ endTime: event.target.value })}
+            aria-label={t("records.filter.end_time")}
+            title={t("records.filter.end_time")}
             className="w-full"
           />
         </div>
-        {hasActiveFilters && (
-          <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            variant="outline"
+            size="xs"
+            className="gap-1 text-destructive"
+            disabled={!apiKey || !data || cleanup.isPending}
+            onClick={() => setClearOpen(true)}
+          >
+            <Trash2 />
+            {t("records.clear_results")}
+          </Button>
+          {hasActiveFilters && (
             <Button variant="ghost" size="xs" className="gap-1 text-muted-foreground" onClick={resetFilters}>
               <RotateCcw />
               {t("records.reset_filters")}
             </Button>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="cpa-record-summary" aria-live="polite">
           <RecordSummaryMetric
@@ -722,6 +811,23 @@ export function RecordsTab({
           </div>
         )}
       </CardContent>
+      <Dialog open={clearOpen} onOpenChange={(open) => !cleanup.isPending && setClearOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("records.clear_title")}</DialogTitle>
+            <DialogDescription>{t("records.clear_desc")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setClearOpen(false)} disabled={cleanup.isPending}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="destructive" onClick={() => cleanup.mutate()} disabled={cleanup.isPending}>
+              {cleanup.isPending && <Trash2 className="animate-pulse" />}
+              {cleanup.isPending ? t("records.clearing") : t("records.clear_confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }
@@ -760,7 +866,7 @@ function RecordRow({
   const streamLabel = record.stream ? t("records.detail.stream") : t("records.detail.non_stream");
   // 作者：long。完整记录和失败诊断都在弹框打开，列表行始终保留三行以内。
   const [detailView, setDetailView] = useState<"record" | "failure" | null>(null);
-  const status = record.status_code > 0 ? `HTTP ${record.status_code}` : undefined;
+  const status = record.status_code >= 100 && record.status_code <= 599 ? `HTTP ${record.status_code}` : undefined;
   const failureReason = record.failed ? failureDetails(record).join(" · ") : "";
 
   return (

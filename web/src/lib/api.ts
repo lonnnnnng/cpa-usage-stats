@@ -22,7 +22,7 @@ export class UnauthorizedError extends Error {
   }
 }
 
-interface ApiFilters {
+export interface ApiFilters {
   range: string;
   model: string;
   provider: string;
@@ -32,7 +32,10 @@ interface ApiFilters {
   traceId?: string;
   selectionId?: string;
   failed?: string;
+  statusCode?: string;
   keyword?: string;
+  startTime?: string;
+  endTime?: string;
 }
 
 async function request<T>(
@@ -82,7 +85,10 @@ function filterParams(filters: ApiFilters): Record<string, string> {
     trace_id: filters.traceId ?? "",
     selection_id: filters.selectionId ?? "",
     failed: filters.failed ?? "",
+    status_code: filters.statusCode ?? "",
     keyword: filters.keyword?.trim() ?? "",
+    start_time: filters.startTime ?? "",
+    end_time: filters.endTime ?? "",
   };
 }
 
@@ -166,6 +172,11 @@ export function reclaimStorage(key: string): Promise<StorageStats> {
 /** 删除指定时间范围的用量记录并压缩数据库。 */
 export function clearStorage(key: string, range: StorageCleanupRange): Promise<StorageCleanupResponse> {
   return request<StorageCleanupResponse>(key, "/storage/clear", { range }, "POST");
+}
+
+/** 删除当前明细筛选条件命中的全部记录，并回收数据库空闲页。 */
+export function clearRecords(key: string, filters: ApiFilters): Promise<StorageCleanupResponse> {
+  return request<StorageCleanupResponse>(key, "/records/clear", filterParams(filters), "POST");
 }
 
 /**

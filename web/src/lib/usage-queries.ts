@@ -35,6 +35,7 @@ export function usageQueryOptions(
     ...filters,
     range,
     failed: filters.status === "all" ? undefined : filters.status === "failed" ? "true" : "false",
+    statusCode: filters.statusCode,
   };
   const retry = (count: number, error: Error) => !(error instanceof UnauthorizedError) && count < 1;
   // 作者：long。仅相同密钥下切筛选/分页保留旧结果，换密钥不能展示前一个密钥的数据。

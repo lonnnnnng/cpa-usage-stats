@@ -126,6 +126,26 @@ func TestParseFilterUsesBeijingTodayAndYesterday(t *testing.T) {
 	}
 }
 
+func TestParseFilterUsesCustomBeijingTimeInterval(t *testing.T) {
+	filter, hourly, err := parseFilterAtWithError(map[string][]string{
+		"range":      {"all"},
+		"start_time": {"2026-10-25T09:30"},
+		"end_time":   {"2026-10-25T10:45"},
+	}, time.Date(2026, 10, 25, 1, 0, 0, 0, time.UTC))
+	if err != nil || hourly || filter.StartTime == nil || filter.EndTime == nil {
+		t.Fatalf("custom interval = %+v, hourly=%v, err=%v", filter, hourly, err)
+	}
+	if got := timezone.FormatStorage(*filter.StartTime); got != "2026-10-25 01:30:00.000" {
+		t.Fatalf("custom start = %s", got)
+	}
+	if got := timezone.FormatStorage(*filter.EndTime); got != "2026-10-25 02:45:00.000" {
+		t.Fatalf("custom end = %s", got)
+	}
+	if _, _, err := parseFilterAtWithError(map[string][]string{"start_time": {"bad"}}, time.Now()); err == nil {
+		t.Fatal("invalid custom interval accepted")
+	}
+}
+
 func TestParseCleanupRangeUsesSameBeijingBoundaries(t *testing.T) {
 	now := time.Date(2026, 10, 24, 16, 30, 0, 0, time.UTC)
 	start, end, err := parseCleanupRangeAt(map[string][]string{"range": {"7d"}}, now)
