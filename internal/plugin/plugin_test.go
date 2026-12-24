@@ -199,9 +199,9 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 		{"plugin.register", 6, 6},
 		{"plugin.reconfigure", 6, 6},
 		{"plugin.reconfigure", 13, 13},
-		// The plugin speaks v8 only: it claims its schema regardless of what
-		// an older host advertises, so pre-v8 hosts drop it instead of
-		// silently mis-decoding management responses.
+		{"plugin.register", 16, 16},
+		{"plugin.reconfigure", 16, 16},
+		// 作者：long。极旧宿主仍协商到管理接口兼容下限，避免用未匹配的 JSON 响应语义误解插件结果。
 		{"plugin.reconfigure", 1, 6},
 	} {
 		var reg hostRegistration
@@ -219,6 +219,11 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 		for _, capability := range []string{"request_interceptor", "response_interceptor", "response_stream_interceptor", "request_interceptor_omit_body_before", "response_interceptor_omit_request_bodies", "stream_chunk_omit_request_bodies_on_header_init"} {
 			if !reg.Capabilities[capability] {
 				t.Fatalf("body transfer capability missing: %s", capability)
+			}
+		}
+		for _, capability := range []string{"session_binding_advisor", "session_binding_outcome_observer", "session_binding_restorer"} {
+			if reg.Capabilities[capability] {
+				t.Fatalf("plugin must not opt into unimplemented capability: %s", capability)
 			}
 		}
 	}

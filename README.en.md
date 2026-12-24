@@ -78,7 +78,7 @@ Request size comes from the after-auth request interceptor. Successful non-strea
 
 Asynchronous usage events and response hooks can arrive in either order. Batched background updates complete stored records and invalidate overview caches. In-memory associations retain counters for up to 8192 executions and expire after 30 idle minutes. Nullable columns preserve missing historical values as —, while observed empty bodies show 0 B. Overview totals sum collected samples in the selected time range.
 
-CPA 8.1.28 negotiates schema 13 to omit unused before-auth bodies and repeated request bodies from response callbacks. Older hosts retain schema negotiation.
+The plugin negotiates RPC schema up to 16. Schema 13 request-body omission remains available. Session-binding capabilities added in schemas 14–16 require explicit opt-in, which this plugin does not declare. Older hosts continue to negotiate the schema they support.
 
 Requirements:
 

@@ -17,8 +17,8 @@ import (
 // Version is injected at build time: -ldflags "-X cpa-usage-stats/internal/plugin.Version=1.2.3".
 var Version = "dev"
 
-// 作者：long。schema 13 可省略不参与测量的重复请求体，流式逐块只接收当前响应数据。
-const rpcSchema = 13
+// 作者：long。插件协商到 schema 16，但只声明已实现的能力，不开启可选的会话绑定接口。
+const rpcSchema = 16
 
 // Instance is the singleton plugin instance.
 type Instance struct {
@@ -146,7 +146,7 @@ func (p *Instance) handleRegister(payload []byte) ([]byte, error) {
 	}
 
 	return okEnvelope(registerResponse{
-		// 作者：long。旧宿主沿用至少 schema 6 的管理接口契约，新宿主才启用 schema 13 的请求体省略。
+		// 作者：long。保留 schema 6 的管理兼容性，并按宿主版本协商 schema 13 的请求体省略能力。
 		SchemaVersion: min(max(req.SchemaVersion, 6), rpcSchema),
 		Metadata: metadataResponse{
 			Name:             "cpa-usage-stats",
