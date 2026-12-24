@@ -159,6 +159,118 @@ test("saving a custom price re-reads another tab's pending edit", () => {
   assert.deepEqual(saved.local, { input: 5, output: 6 });
 });
 
+// 作者：long。Devin 路由出的第三方模型按 canonical 上游价格排序，不能落到更贵的 reseller 首项。
+test("Devin provider hints select native and canonical upstream prices", () => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+  const table: PricingTable = {
+    fetchedAt: 0,
+    models: {
+      "swe-test": { openrouter: { input: 4, output: 16 }, cognition: { input: 1, output: 5 } },
+      "claude-test": { openrouter: { input: 9, output: 90 }, anthropic: { input: 3, output: 15 } },
+      "gpt-test": { openrouter: { input: 9, output: 90 }, openai: { input: 2, output: 10 } },
+      "gemini-test": { openrouter: { input: 5, output: 25 }, google: { input: 1.5, output: 10 } },
+      "nemotron-test": { reseller: { input: 9, output: 9 }, nvidia: { input: 1, output: 2 } },
+      "deepseek-test": { reseller: { input: 9, output: 9 }, deepseek: { input: 1, output: 2 } },
+      "grok-test": { reseller: { input: 9, output: 9 }, xai: { input: 1, output: 2 } },
+    },
+  };
+  for (const [model, provider] of [
+    ["swe-test", "cognition"],
+    ["claude-test", "anthropic"],
+    ["gpt-test", "openai"],
+    ["gemini-test", "google"],
+  ]) {
+    assert.equal(priceFor(table, { model: `devin/${model}`, provider: "devin" })?.providerId, provider);
+  }
+  for (const [model, provider] of [
+    ["nemotron-test", "nvidia"],
+    ["deepseek-test", "deepseek"],
+    ["grok-test", "xai"],
+  ]) {
+    assert.equal(priceFor(table, { model: `devin/${model}`, provider: "devin" })?.providerId, provider);
+  }
+});
+
+// 作者：long。Copilot 对 Claude 分开计量输入和缓存，对 OpenAI 兼容模型按输入子集扣除缓存。
+test("Copilot selects provider prices and applies model-specific cache semantics", () => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+  const table: PricingTable = {
+    fetchedAt: 0,
+    models: {
+      "claude-test": {
+        openrouter: { input: 9, output: 90 },
+        anthropic: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+        "github-copilot": { input: 0, output: 0 },
+      },
+      "gpt-test": {
+        openrouter: { input: 9, output: 90 },
+        openai: { input: 2, output: 10, cacheRead: 0.5 },
+        "github-copilot": { input: 0, output: 0 },
+      },
+      "copilot-only": { "github-copilot": { input: 1, output: 4 } },
+    },
+  };
+  assert.equal(priceFor(table, { model: "copilot/claude-test", provider: "copilot" })?.providerId, "anthropic");
+  assert.equal(priceFor(table, { model: "copilot/gpt-test", provider: "copilot" })?.providerId, "openai");
+  assert.equal(priceFor(table, { model: "copilot/copilot-only", provider: "copilot" })?.providerId, "github-copilot");
+  const claude = recordCost(table, {
+    provider: "copilot",
+    model: "copilot/claude-test",
+    response_model: "claude-test",
+    alias: "",
+    input_tokens: 1_000_000,
+    output_tokens: 1_000_000,
+    reasoning_tokens: 0,
+    cache_read_tokens: 2_000_000,
+    cache_creation_tokens: 500_000,
+  } as Parameters<typeof recordCost>[1]);
+  const gpt = recordCost(table, {
+    provider: "copilot",
+    model: "copilot/gpt-test",
+    response_model: "gpt-test",
+    alias: "",
+    input_tokens: 3_000_000,
+    output_tokens: 1_000_000,
+    reasoning_tokens: 0,
+    cache_read_tokens: 2_000_000,
+    cache_creation_tokens: 0,
+  } as Parameters<typeof recordCost>[1]);
+  assert.equal(claude?.breakdown.uncachedTokens, 1_000_000);
+  assert.equal(gpt?.breakdown.uncachedTokens, 1_000_000);
+  assert.equal(claude?.match.providerId, "anthropic");
+  assert.equal(gpt?.match.providerId, "openai");
+});
+
+// 作者：long。Google AI Ultra 使用 Google 目录，且将 reasoning tokens 作为独立输出计价。
+test("Google Ultra resolves Google prices and separate reasoning semantics", () => {
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+  refreshPricingMultipliers();
+  const table: PricingTable = {
+    fetchedAt: 0,
+    models: {
+      "gemini-test": { reseller: { input: 8, output: 80 }, google: { input: 1.5, output: 10, cacheRead: 0.3 } },
+    },
+  };
+  assert.equal(priceFor(table, { model: "gemini-test", provider: "google-ultra" })?.providerId, "google");
+  for (const provider of ["google-ultra", "google_ultra"]) {
+    const cost = recordCost(table, {
+      provider,
+      model: "gemini-test",
+      response_model: "gemini-test",
+      alias: "",
+      input_tokens: 2_000_000,
+      output_tokens: 1_000_000,
+      reasoning_tokens: 500_000,
+      cache_read_tokens: 1_000_000,
+      cache_creation_tokens: 0,
+    } as Parameters<typeof recordCost>[1]);
+    assert.ok(cost);
+    assert.equal(cost.breakdown.uncachedTokens, 1_000_000);
+    assert.equal(cost.breakdown.reasoningTokens, 500_000);
+    assert.equal(cost.breakdown.totalCost, 1.5 + 0.3 + 10 + 5);
+  }
+});
+
 // 作者：long。明细与聚合必须共享旧缓存读的兼容口径，否则同一用量会出现不同费用。
 test("record pricing uses effective legacy cache reads and excludes Anthropic write fallback", () => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });

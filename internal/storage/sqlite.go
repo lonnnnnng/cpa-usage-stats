@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"sort"
@@ -46,25 +47,60 @@ const (
 
 // errorTypeKeys are the JSON paths upstream APIs use for a machine-readable
 // error identifier, in priority order.
-var errorTypeKeys = []string{"$.error.type", "$.error.code", "$.type", "$.code"}
+var errorTypeKeys = []string{
+	"$.error.type",
+	"$.error.code",
+	"$.response.error.type",
+	"$.response.error.code",
+	"$.interaction.error.type",
+	"$.interaction.error.code",
+	"$.type",
+	"$.code",
+}
 
 // 作者：long。Google没有字符串错误码时才以状态文本兜底，保留原有错误类型优先级。
-var errorStatusKeys = []string{"$.error.status", "$.status"}
+var errorStatusKeys = []string{
+	"$.error.status",
+	"$.response.error.status",
+	"$.interaction.error.status",
+	"$.status",
+}
 
 // extractErrorType pulls a short machine-readable error identifier out of an
 // upstream failure body. Upstream error shapes vary (OpenAI/Anthropic nest it
 // under "error", Google RPC uses numeric error.code + error.status + details[],
 // Azure keeps it flat), so several paths are probed.
-// It returns "" when the body is not a JSON object or carries no identifier.
+// 数组只挑带结构化错误信息的帧，避免前置成功帧的 type 覆盖后续错误。作者：long。
 func extractErrorType(body string) string {
 	trimmed := strings.TrimSpace(body)
-	if !strings.HasPrefix(trimmed, "{") {
+	switch {
+	case strings.HasPrefix(trimmed, "{"):
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+			return ""
+		}
+		return extractErrorTypeFromObject(parsed)
+	case strings.HasPrefix(trimmed, "["):
+		var items []any
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			return ""
+		}
+		for _, item := range items {
+			object, ok := item.(map[string]any)
+			if !ok || !hasNonEmptyErrorObject(object) {
+				continue
+			}
+			if errorType := extractErrorTypeFromObject(object); errorType != "" {
+				return errorType
+			}
+		}
+		return ""
+	default:
 		return ""
 	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
-		return ""
-	}
+}
+
+func extractErrorTypeFromObject(parsed map[string]any) string {
 	for _, path := range errorTypeKeys {
 		value, ok := resolveString(parsed, strings.Split(strings.TrimPrefix(path, "$."), "."))
 		if !ok || value == "" {
@@ -85,32 +121,78 @@ func extractErrorType(body string) string {
 	return ""
 }
 
+func hasNonEmptyErrorObject(parsed map[string]any) bool {
+	for _, errObj := range []map[string]any{
+		asMap(parsed["error"]),
+		asMap(asMap(parsed["response"])["error"]),
+		asMap(asMap(parsed["interaction"])["error"]),
+	} {
+		if len(errObj) == 0 {
+			continue
+		}
+		for _, key := range []string{"type", "status", "message"} {
+			if value, ok := errObj[key].(string); ok && strings.TrimSpace(value) != "" {
+				return true
+			}
+		}
+		switch code := errObj["code"].(type) {
+		case string:
+			if strings.TrimSpace(code) != "" {
+				return true
+			}
+		case float64:
+			if code != 0 {
+				return true
+			}
+		}
+		if details, ok := errObj["details"].([]any); ok && len(details) > 0 {
+			return true
+		}
+	}
+	if details, ok := parsed["details"].([]any); ok && len(details) > 0 {
+		return true
+	}
+	return false
+}
+
+func asMap(value any) map[string]any {
+	object, _ := value.(map[string]any)
+	return object
+}
+
 // 作者：long。优先提取Google ErrorInfo的具体原因，让封禁、权限和配额失败可按原因分组。
 func extractGoogleErrorReason(parsed map[string]any) string {
-	errObj, ok := parsed["error"].(map[string]any)
-	if !ok {
-		return ""
+	var detailSlices [][]any
+	for _, errObj := range []map[string]any{
+		asMap(parsed["error"]),
+		asMap(asMap(parsed["response"])["error"]),
+		asMap(asMap(parsed["interaction"])["error"]),
+	} {
+		if details, ok := errObj["details"].([]any); ok {
+			detailSlices = append(detailSlices, details)
+		}
 	}
-	details, ok := errObj["details"].([]any)
-	if !ok {
-		return ""
+	if details, ok := parsed["details"].([]any); ok {
+		detailSlices = append(detailSlices, details)
 	}
 	fallback := ""
-	for _, item := range details {
-		detail, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		reason, _ := detail["reason"].(string)
-		reason = strings.TrimSpace(reason)
-		if reason == "" {
-			continue
-		}
-		if typ, _ := detail["@type"].(string); strings.HasSuffix(typ, "google.rpc.ErrorInfo") {
-			return reason
-		}
-		if fallback == "" {
-			fallback = reason
+	for _, details := range detailSlices {
+		for _, item := range details {
+			detail, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			reason, _ := detail["reason"].(string)
+			reason = strings.TrimSpace(reason)
+			if reason == "" {
+				continue
+			}
+			if typ, _ := detail["@type"].(string); strings.HasSuffix(typ, "google.rpc.ErrorInfo") {
+				return reason
+			}
+			if fallback == "" {
+				fallback = reason
+			}
 		}
 	}
 	return fallback
@@ -240,6 +322,7 @@ var tableColumns = []struct{ name, ddl string }{
 	{"access_provider", "TEXT"},
 	{"auth_id", "TEXT"},
 	{"auth_index", "TEXT"},
+	{"account_id", "TEXT"},
 	{"auth_type", "TEXT"},
 	{"source", "TEXT"},
 	{"reasoning_effort", "TEXT"},
@@ -280,6 +363,8 @@ var tableColumns = []struct{ name, ddl string }{
 	// 作者：long。空值表示旧记录或 CPA hook 未采集；升级时不伪造历史传输量。
 	{"request_body_bytes", "INTEGER"},
 	{"response_body_bytes", "INTEGER"},
+	// 作者：long。CPA 按请求提供的非 Token 计量值以 JSON 保存，旧记录保持 NULL。
+	{"measurements", "TEXT"},
 }
 
 // tableIndexes are applied on every open. requested_at leads every range query;
@@ -296,6 +381,7 @@ var tableIndexes = []string{
 	`CREATE INDEX IF NOT EXISTS idx_usage_trace ON usage_records(trace_id, requested_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_usage_selection ON usage_records(selection_id, requested_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_usage_auth ON usage_records(auth_id, auth_index)`,
+	`CREATE INDEX IF NOT EXISTS idx_usage_account_id ON usage_records(account_id, requested_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_usage_failed ON usage_records(failed, status_code) WHERE failed = 1`,
 }
 
@@ -399,7 +485,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 		INSERT INTO usage_records (
 			request_id, trace_id, selection_id, session_id, parent_session_id, provider, base_url,
 			executor_type, model, response_model, alias, api_key, is_native_key, access_provider,
-			auth_id, auth_index, auth_type, source,
+			auth_id, auth_index, account_id, auth_type, source,
 			reasoning_effort, service_tier, effective_service_tier, response_service_tier,
 			stream, generate, requested_at, latency_ms, ttft_ms,
 			failed, status_code, error_type, failure_body, response_headers,
@@ -408,8 +494,8 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			cache_creation_5m_tokens, cache_creation_1h_tokens, text_input_tokens, image_input_tokens,
 			audio_input_tokens, video_input_tokens, file_input_tokens, cached_text_tokens,
 			cached_image_tokens, cached_audio_tokens, text_output_tokens, image_output_tokens,
-			audio_output_tokens, request_body_bytes, response_body_bytes
-		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			audio_output_tokens, request_body_bytes, response_body_bytes, measurements
+		) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		WHERE ? OR NOT EXISTS (SELECT 1 FROM usage_records WHERE request_id = ?)
 	`)
 	if err != nil {
@@ -452,6 +538,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			r.AccessProvider,
 			r.AuthID,
 			r.AuthIndex,
+			r.AccountID,
 			r.AuthType,
 			r.Source,
 			r.ReasoningEffort,
@@ -492,6 +579,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			r.Detail.AudioOutputTokens,
 			r.RequestBodyBytes,
 			r.ResponseBodyBytes,
+			serializeMeasurements(r.Detail.Measurements),
 			strings.TrimSpace(r.RequestID) == "",
 			r.RequestID,
 		)
@@ -546,6 +634,10 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 		clauses = append(clauses, "auth_id = ?")
 		args = append(args, filter.AuthID)
 	}
+	if filter.AccountID != "" {
+		clauses = append(clauses, "account_id = ?")
+		args = append(args, filter.AccountID)
+	}
 	if filter.Session != "" {
 		clauses = append(clauses, "session_id = ?")
 		args = append(args, filter.Session)
@@ -576,8 +668,8 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 	if filter.Keyword != "" {
 		// 作者：long。搜索框表示字面子串，模型名中的下划线和输入的百分号不能扩大成SQL通配符。
 		kw := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(filter.Keyword) + "%"
-		clauses = append(clauses, "(request_id LIKE ? ESCAPE '!' OR trace_id LIKE ? ESCAPE '!' OR selection_id LIKE ? ESCAPE '!' OR session_id LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!' OR alias LIKE ? ESCAPE '!' OR api_key LIKE ? ESCAPE '!' OR failure_body LIKE ? ESCAPE '!')")
-		args = append(args, kw, kw, kw, kw, kw, kw, kw, kw)
+		clauses = append(clauses, "(request_id LIKE ? ESCAPE '!' OR trace_id LIKE ? ESCAPE '!' OR selection_id LIKE ? ESCAPE '!' OR session_id LIKE ? ESCAPE '!' OR account_id LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!' OR alias LIKE ? ESCAPE '!' OR api_key LIKE ? ESCAPE '!' OR failure_body LIKE ? ESCAPE '!')")
+		args = append(args, kw, kw, kw, kw, kw, kw, kw, kw, kw)
 	}
 
 	where := ""
@@ -653,7 +745,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			COALESCE(provider, ''), COALESCE(base_url, ''), COALESCE(executor_type, ''),
 			COALESCE(model, ''), COALESCE(response_model, ''), COALESCE(alias, ''), COALESCE(api_key, ''),
 			COALESCE(is_native_key, 0), COALESCE(access_provider, ''),
-			COALESCE(auth_id, ''), COALESCE(auth_index, ''), COALESCE(auth_type, ''), COALESCE(source, ''),
+			COALESCE(auth_id, ''), COALESCE(auth_index, ''), COALESCE(account_id, ''), COALESCE(auth_type, ''), COALESCE(source, ''),
 			COALESCE(reasoning_effort, ''), COALESCE(service_tier, ''), COALESCE(effective_service_tier, ''), COALESCE(response_service_tier, ''),
 			stream, generate, requested_at, latency_ms, ttft_ms,
 			failed, status_code, COALESCE(error_type, ''), COALESCE(failure_body, ''), COALESCE(response_headers, ''),
@@ -662,7 +754,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			cache_creation_5m_tokens, cache_creation_1h_tokens, text_input_tokens, image_input_tokens,
 			audio_input_tokens, video_input_tokens, file_input_tokens, cached_text_tokens,
 			cached_image_tokens, cached_audio_tokens, text_output_tokens, image_output_tokens,
-			audio_output_tokens, request_body_bytes, response_body_bytes
+			audio_output_tokens, request_body_bytes, response_body_bytes, COALESCE(measurements, '')
 		FROM usage_records
 		%s
 		ORDER BY id DESC
@@ -676,6 +768,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 	items := make([]model.StoredRecord, 0, pageSize)
 	for rows.Next() {
 		var rawHeaders string
+		var rawMeasurements string
 		var r model.StoredRecord
 		if err := rows.Scan(
 			&r.ID,
@@ -695,6 +788,7 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			&r.AccessProvider,
 			&r.AuthID,
 			&r.AuthIndex,
+			&r.AccountID,
 			&r.AuthType,
 			&r.Source,
 			&r.ReasoningEffort,
@@ -733,11 +827,15 @@ func (s *Storage) GetRecords(filter model.UsageFilter) (*model.RecordListRespons
 			&r.AudioOutputTokens,
 			&r.RequestBodyBytes,
 			&r.ResponseBodyBytes,
+			&rawMeasurements,
 		); err != nil {
 			return nil, fmt.Errorf("scan record: %w", err)
 		}
 		if rawHeaders != "" {
 			_ = json.Unmarshal([]byte(rawHeaders), &r.ResponseHeaders)
+		}
+		if rawMeasurements != "" {
+			_ = json.Unmarshal([]byte(rawMeasurements), &r.Measurements)
 		}
 		items = append(items, r)
 	}
@@ -842,6 +940,9 @@ func (s *Storage) queryOptions() (*model.OptionsResponse, error) {
 	if resp.Auths, err = distinct("auth_id"); err != nil {
 		return nil, fmt.Errorf("query auth options: %w", err)
 	}
+	if resp.AccountIDs, err = distinct("account_id"); err != nil {
+		return nil, fmt.Errorf("query account_id options: %w", err)
+	}
 	rows, err := s.db.Query("SELECT DISTINCT CASE WHEN status_code BETWEEN 100 AND 599 THEN status_code ELSE 0 END FROM usage_records WHERE failed = 1 ORDER BY 1")
 	if err != nil {
 		return nil, fmt.Errorf("query failure status options: %w", err)
@@ -867,6 +968,7 @@ func cloneOptions(source *model.OptionsResponse) *model.OptionsResponse {
 		Providers:          append([]string{}, source.Providers...),
 		APIKeys:            append([]string{}, source.APIKeys...),
 		Auths:              append([]string{}, source.Auths...),
+		AccountIDs:         append([]string{}, source.AccountIDs...),
 		FailureStatusCodes: append([]int{}, source.FailureStatusCodes...),
 	}
 }
@@ -882,6 +984,7 @@ func (s *Storage) addInsertedOptions(records []model.UsageRecord) {
 		s.optionsCache.Providers = addSortedString(s.optionsCache.Providers, record.Provider)
 		s.optionsCache.APIKeys = addSortedString(s.optionsCache.APIKeys, record.APIKey)
 		s.optionsCache.Auths = addSortedString(s.optionsCache.Auths, record.AuthID)
+		s.optionsCache.AccountIDs = addSortedString(s.optionsCache.AccountIDs, record.AccountID)
 		if record.Failed {
 			s.optionsCache.FailureStatusCodes = addSortedStatus(s.optionsCache.FailureStatusCodes, normalizeHTTPStatusCode(record.Failure.StatusCode))
 		}
@@ -1054,4 +1157,35 @@ func (s *Storage) DeleteRange(start, end *time.Time) (int64, error) {
 		s.overviewCache().changed(true)
 	}
 	return count, nil
+}
+
+// serializeMeasurements 只保存名称和值有效的计量项，避免空标签或非有限数污染 API JSON。作者：long。
+func serializeMeasurements(items *[]model.UsageMeasurement) sql.NullString {
+	if items == nil || len(*items) == 0 {
+		return sql.NullString{}
+	}
+	clean := make([]model.UsageMeasurement, 0, len(*items))
+	for _, item := range *items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" || item.Value == nil {
+			continue
+		}
+		value := *item.Value
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			continue
+		}
+		clean = append(clean, model.UsageMeasurement{
+			Name:  name,
+			Value: &value,
+			Unit:  strings.TrimSpace(item.Unit),
+		})
+	}
+	if len(clean) == 0 {
+		return sql.NullString{}
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: string(raw), Valid: true}
 }

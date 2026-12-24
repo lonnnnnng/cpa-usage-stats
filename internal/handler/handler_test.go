@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -143,6 +144,56 @@ func TestParseFilterUsesCustomBeijingTimeInterval(t *testing.T) {
 	}
 	if _, _, err := parseFilterAtWithError(map[string][]string{"start_time": {"bad"}}, time.Now()); err == nil {
 		t.Fatal("invalid custom interval accepted")
+	}
+}
+
+// 作者：long。AccountID 由调用明细复用凭据筛选控件传入，解析后必须仍是独立过滤维度。
+func TestParseFilterIncludesAccountID(t *testing.T) {
+	filter, _, err := parseFilterAtWithError(map[string][]string{
+		"range":      {"all"},
+		"auth_id":    {"auth-a"},
+		"account_id": {"account-b"},
+	}, time.Now())
+	if err != nil {
+		t.Fatalf("parse filter: %v", err)
+	}
+	if filter.AuthID != "auth-a" || filter.AccountID != "account-b" {
+		t.Fatalf("identity filters = auth %q, account %q", filter.AuthID, filter.AccountID)
+	}
+}
+
+// 作者：long。检查 account_id 从 HTTP 查询参数到记录响应的完整路径，并确认 Measurements 对浏览器可见。
+func TestRecordsEndpointAccountIDAndMeasurements(t *testing.T) {
+	s, err := storage.New(filepath.Join(t.TempDir(), "account-records.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var incoming model.UsageRecord
+	if err := json.Unmarshal([]byte(`{"AccountID":"acct-a","Detail":{"measurements":[{"name":"credits","value":1.25,"unit":"credits"}]}}`), &incoming); err != nil {
+		t.Fatalf("unmarshal CPA payload: %v", err)
+	}
+	incoming.RequestID = "acct-a-record"
+	incoming.RequestedAt = time.Now()
+	if err := s.InsertBatch([]model.UsageRecord{
+		incoming,
+		{RequestID: "acct-b-record", AccountID: "acct-b", RequestedAt: time.Now()},
+	}); err != nil {
+		t.Fatalf("InsertBatch: %v", err)
+	}
+
+	response := Handle(s, nil, model.ManagementRequest{
+		Method: http.MethodGet,
+		Path:   APIBasePath + "/records",
+		Query:  map[string][]string{"range": {"all"}, "account_id": {"acct-a"}},
+	}, 90, model.RuntimeStats{})
+	var records model.RecordListResponse
+	if response.StatusCode != http.StatusOK || json.Unmarshal(response.Body, &records) != nil {
+		t.Fatalf("records response %d: %s", response.StatusCode, response.Body)
+	}
+	if records.Total != 1 || len(records.Items) != 1 || records.Items[0].AccountID != "acct-a" ||
+		len(records.Items[0].Measurements) != 1 || records.Items[0].Measurements[0].Value == nil || *records.Items[0].Measurements[0].Value != 1.25 {
+		t.Fatalf("records response lost account or measurement: %+v", records)
 	}
 }
 

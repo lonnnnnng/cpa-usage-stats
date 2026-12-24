@@ -123,7 +123,7 @@ func TestOptionsCacheTracksInsertDeleteAndProtectsSnapshots(t *testing.T) {
 	defer store.Close()
 
 	if err := store.InsertBatch([]model.UsageRecord{{
-		RequestID: "options-old", Model: "z-model", Provider: "z-provider", APIKey: "z-key", AuthID: "z-auth", RequestedAt: time.Now(),
+		RequestID: "options-old", Model: "z-model", Provider: "z-provider", APIKey: "z-key", AuthID: "z-auth", AccountID: "z-account", RequestedAt: time.Now(),
 	}}); err != nil {
 		t.Fatalf("InsertBatch initial: %v", err)
 	}
@@ -132,13 +132,14 @@ func TestOptionsCacheTracksInsertDeleteAndProtectsSnapshots(t *testing.T) {
 		t.Fatalf("GetOptions initial: %v", err)
 	}
 	first.Models[0] = "caller-mutation"
+	first.AccountIDs[0] = "caller-account-mutation"
 	second, err := store.GetOptions()
-	if err != nil || len(second.Models) != 1 || second.Models[0] != "z-model" {
+	if err != nil || len(second.Models) != 1 || second.Models[0] != "z-model" || len(second.AccountIDs) != 1 || second.AccountIDs[0] != "z-account" {
 		t.Fatalf("cached options were mutated by caller: options=%+v err=%v", second, err)
 	}
 
 	if err := store.InsertBatch([]model.UsageRecord{{
-		RequestID: "options-new", Model: "a-model", Provider: "a-provider", APIKey: "a-key", AuthID: "a-auth",
+		RequestID: "options-new", Model: "a-model", Provider: "a-provider", APIKey: "a-key", AuthID: "a-auth", AccountID: "a-account",
 		RequestedAt: time.Now(), Failed: true, Failure: model.UsageFailure{StatusCode: 503},
 	}}); err != nil {
 		t.Fatalf("InsertBatch new: %v", err)
@@ -151,6 +152,7 @@ func TestOptionsCacheTracksInsertDeleteAndProtectsSnapshots(t *testing.T) {
 		len(updated.Providers) != 2 || updated.Providers[0] != "a-provider" ||
 		len(updated.APIKeys) != 2 || updated.APIKeys[0] != "a-key" ||
 		len(updated.Auths) != 2 || updated.Auths[0] != "a-auth" ||
+		len(updated.AccountIDs) != 2 || updated.AccountIDs[0] != "a-account" || updated.AccountIDs[1] != "z-account" ||
 		len(updated.FailureStatusCodes) != 1 || updated.FailureStatusCodes[0] != 503 {
 		t.Fatalf("options did not include the committed record: %+v", updated)
 	}
@@ -164,8 +166,56 @@ func TestOptionsCacheTracksInsertDeleteAndProtectsSnapshots(t *testing.T) {
 		t.Fatalf("GetOptions after delete: %v", err)
 	}
 	if len(rebuilt.Models) != 1 || rebuilt.Models[0] != "z-model" || len(rebuilt.Providers) != 1 ||
-		len(rebuilt.APIKeys) != 1 || len(rebuilt.Auths) != 1 || len(rebuilt.FailureStatusCodes) != 0 {
+		len(rebuilt.APIKeys) != 1 || len(rebuilt.Auths) != 1 || len(rebuilt.AccountIDs) != 1 || rebuilt.AccountIDs[0] != "z-account" || len(rebuilt.FailureStatusCodes) != 0 {
 		t.Fatalf("options retained deleted values: %+v", rebuilt)
+	}
+}
+
+// 作者：long。非 Token 计量值必须以小数原样跨越 CPA payload、SQLite 和 records 返回模型。
+func TestMeasurementsPersistenceAndFiltering(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "measurements.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer store.Close()
+
+	credits, zero, invalid := 1.25, 0.0, math.NaN()
+	measurements := []model.UsageMeasurement{
+		{Name: "  demo:credits ", Value: &credits, Unit: " credits "},
+		{Name: "demo:zero", Value: &zero},
+		{Name: "  ", Value: &credits},
+		{Name: "missing-value", Value: nil},
+		{Name: "not-finite", Value: &invalid},
+	}
+	if err := store.InsertBatch([]model.UsageRecord{
+		{RequestID: "account-a", AccountID: "acct-a", RequestedAt: time.Now(), Detail: model.UsageDetail{Measurements: &measurements}},
+		{RequestID: "account-b", AccountID: "acct-b", RequestedAt: time.Now()},
+	}); err != nil {
+		t.Fatalf("InsertBatch: %v", err)
+	}
+
+	filtered, err := store.GetRecords(model.UsageFilter{AccountID: "acct-a"})
+	if err != nil || filtered.Total != 1 || filtered.Items[0].AccountID != "acct-a" {
+		t.Fatalf("account filter = %+v, err=%v", filtered, err)
+	}
+	if len(filtered.Items[0].Measurements) != 2 {
+		t.Fatalf("got %d valid measurements, want 2: %+v", len(filtered.Items[0].Measurements), filtered.Items[0].Measurements)
+	}
+	first, second := filtered.Items[0].Measurements[0], filtered.Items[0].Measurements[1]
+	if first.Name != "demo:credits" || first.Value == nil || *first.Value != 1.25 || first.Unit != "credits" {
+		t.Fatalf("first measurement = %+v", first)
+	}
+	if second.Name != "demo:zero" || second.Value == nil || *second.Value != 0 {
+		t.Fatalf("explicit zero measurement was lost: %+v", second)
+	}
+
+	keyword, err := store.GetRecords(model.UsageFilter{Keyword: "acct-b"})
+	if err != nil || keyword.Total != 1 || keyword.Items[0].AccountID != "acct-b" {
+		t.Fatalf("account keyword search = %+v, err=%v", keyword, err)
+	}
+	options, err := store.GetOptions()
+	if err != nil || len(options.AccountIDs) != 2 || options.AccountIDs[0] != "acct-a" || options.AccountIDs[1] != "acct-b" {
+		t.Fatalf("account options = %+v, err=%v", options, err)
 	}
 }
 
@@ -527,6 +577,13 @@ func TestErrorTypeExtraction(t *testing.T) {
 		{"anthropic nested code", `{"error":{"type":"api_error","code":"overloaded"}}`, "api_error"},
 		{"flat type", `{"type":"invalid_request_error","message":"bad"}`, "invalid_request_error"},
 		{"flat code", `{"code":"RESOURCE_EXHAUSTED"}`, "RESOURCE_EXHAUSTED"},
+		{"response error code", `{"response":{"error":{"type":"server_error","code":"UPSTREAM_DOWN"}}}`, "server_error"},
+		{"interaction error code", `{"interaction":{"status":"failed","error":{"code":"RESOURCE_EXHAUSTED","message":"monthly allowance reached"}}}`, "RESOURCE_EXHAUSTED"},
+		{"interaction nested Google ErrorInfo", `{"interaction":{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED"}]}}}`, "RATE_LIMIT_EXCEEDED"},
+		{"response nested Google ErrorInfo", `{"response":{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION"}]}}}`, "TOS_VIOLATION"},
+		{"array skips successful and message-only frames", `[{"type":"message_start"},{"interaction":{"error":{"message":"pending"}}},{"response":{"error":{"status":"UNAVAILABLE"}}}]`, "UNAVAILABLE"},
+		{"array flat Google details", `[{"candidates":[]},{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED"}]}]`, "RATE_LIMIT_EXCEEDED"},
+		{"malformed array", `[{"error":{"code":"bad"}}`, ""},
 		{"non json", `<html>502 Bad Gateway</html>`, ""},
 		{"empty", ``, ""},
 		{"json without identifier", `{"message":"nope"}`, ""},
@@ -535,6 +592,18 @@ func TestErrorTypeExtraction(t *testing.T) {
 	for _, tc := range cases {
 		if got := extractErrorType(tc.body); got != tc.want {
 			t.Errorf("%s: extractErrorType(%q) = %q, want %q", tc.name, tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestExtractGoogleErrorReasonPrefersStructuredReason(t *testing.T) {
+	cases := []struct{ body, want string }{
+		{`{"error":{"details":[{"reason":"FALLBACK"}]},"response":{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"STRUCTURED"}]}}}`, "STRUCTURED"},
+		{`{"interaction":{"error":{"details":[{"reason":"INTERACTION_REASON"}]}}}`, "INTERACTION_REASON"},
+	}
+	for _, tc := range cases {
+		if got := extractErrorType(tc.body); got != tc.want {
+			t.Errorf("extractErrorType(%q) = %q, want %q", tc.body, got, tc.want)
 		}
 	}
 }
@@ -813,7 +882,7 @@ func TestMigrationAdditiveColumns(t *testing.T) {
 	if len(res.Items) != 1 || res.Items[0].RequestID != "old-1" {
 		t.Fatalf("old record lost after migration: %+v", res.Items)
 	}
-	if res.Items[0].IsNativeKey != false || res.Items[0].AccessProvider != "" {
+	if res.Items[0].IsNativeKey != false || res.Items[0].AccessProvider != "" || res.Items[0].AccountID != "" || len(res.Items[0].Measurements) != 0 {
 		t.Errorf("migrated columns should have zero values: %+v", res.Items[0])
 	}
 }

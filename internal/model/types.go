@@ -37,6 +37,7 @@ type UsageRecord struct {
 	ParentSessionID      string        `json:"ParentSessionID,omitempty"`
 	AuthID               string        `json:"AuthID,omitempty"`
 	AuthIndex            string        `json:"AuthIndex,omitempty"`
+	AccountID            string        `json:"AccountID,omitempty"`
 	AuthType             string        `json:"AuthType,omitempty"`
 	Source               string        `json:"Source,omitempty"`
 	ReasoningEffort      string        `json:"ReasoningEffort,omitempty"`
@@ -94,6 +95,15 @@ type UsageDetail struct {
 	TextOutputTokens      *int64 `json:"TextOutputTokens,omitempty"`
 	ImageOutputTokens     *int64 `json:"ImageOutputTokens,omitempty"`
 	AudioOutputTokens     *int64 `json:"AudioOutputTokens,omitempty"`
+	// 作者：long。CPA 可选上报非 Token 计量值，保留小数和缺失值语义供明细展示。
+	Measurements *[]UsageMeasurement `json:"measurements,omitempty"`
+}
+
+// UsageMeasurement 保存 CPA 执行器报告的额外用量及其单位。作者：long。
+type UsageMeasurement struct {
+	Name  string   `json:"name"`
+	Value *float64 `json:"value"`
+	Unit  string   `json:"unit,omitempty"`
 }
 
 // StoredRecord represents a record stored in SQLite and returned by the
@@ -116,6 +126,7 @@ type StoredRecord struct {
 	AccessProvider       string              `json:"access_provider,omitempty"`
 	AuthID               string              `json:"auth_id"`
 	AuthIndex            string              `json:"auth_index"`
+	AccountID            string              `json:"account_id,omitempty"`
 	AuthType             string              `json:"auth_type"`
 	Source               string              `json:"source"`
 	ReasoningEffort      string              `json:"reasoning_effort"`
@@ -142,19 +153,20 @@ type StoredRecord struct {
 	CacheCreationTokens  int64               `json:"cache_creation_tokens"`
 	TotalTokens          int64               `json:"total_tokens"`
 	// 作者：long。旧记录没有细分时省略字段，让客户端识别数据缺失而非零消耗。
-	CacheCreation5mTokens *int64 `json:"cache_creation_5m_tokens,omitempty"`
-	CacheCreation1hTokens *int64 `json:"cache_creation_1h_tokens,omitempty"`
-	TextInputTokens       *int64 `json:"text_input_tokens,omitempty"`
-	ImageInputTokens      *int64 `json:"image_input_tokens,omitempty"`
-	AudioInputTokens      *int64 `json:"audio_input_tokens,omitempty"`
-	VideoInputTokens      *int64 `json:"video_input_tokens,omitempty"`
-	FileInputTokens       *int64 `json:"file_input_tokens,omitempty"`
-	CachedTextTokens      *int64 `json:"cached_text_tokens,omitempty"`
-	CachedImageTokens     *int64 `json:"cached_image_tokens,omitempty"`
-	CachedAudioTokens     *int64 `json:"cached_audio_tokens,omitempty"`
-	TextOutputTokens      *int64 `json:"text_output_tokens,omitempty"`
-	ImageOutputTokens     *int64 `json:"image_output_tokens,omitempty"`
-	AudioOutputTokens     *int64 `json:"audio_output_tokens,omitempty"`
+	CacheCreation5mTokens *int64             `json:"cache_creation_5m_tokens,omitempty"`
+	CacheCreation1hTokens *int64             `json:"cache_creation_1h_tokens,omitempty"`
+	TextInputTokens       *int64             `json:"text_input_tokens,omitempty"`
+	ImageInputTokens      *int64             `json:"image_input_tokens,omitempty"`
+	AudioInputTokens      *int64             `json:"audio_input_tokens,omitempty"`
+	VideoInputTokens      *int64             `json:"video_input_tokens,omitempty"`
+	FileInputTokens       *int64             `json:"file_input_tokens,omitempty"`
+	CachedTextTokens      *int64             `json:"cached_text_tokens,omitempty"`
+	CachedImageTokens     *int64             `json:"cached_image_tokens,omitempty"`
+	CachedAudioTokens     *int64             `json:"cached_audio_tokens,omitempty"`
+	TextOutputTokens      *int64             `json:"text_output_tokens,omitempty"`
+	ImageOutputTokens     *int64             `json:"image_output_tokens,omitempty"`
+	AudioOutputTokens     *int64             `json:"audio_output_tokens,omitempty"`
+	Measurements          []UsageMeasurement `json:"measurements,omitempty"`
 }
 
 // ManagementRequest describes an incoming HTTP request via management API.
@@ -201,6 +213,7 @@ type UsageFilter struct {
 	Provider   string
 	APIKey     string
 	AuthID     string
+	AccountID  string
 	Session    string
 	Trace      string
 	Selection  string
@@ -356,6 +369,7 @@ type OptionsResponse struct {
 	Providers          []string `json:"providers"`
 	APIKeys            []string `json:"api_keys"`
 	Auths              []string `json:"auths"`
+	AccountIDs         []string `json:"account_ids,omitempty"`
 	FailureStatusCodes []int    `json:"failure_status_codes"`
 }
 

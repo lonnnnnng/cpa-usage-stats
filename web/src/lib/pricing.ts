@@ -84,7 +84,13 @@ const PROVIDER_HINTS: Record<string, string[]> = {
   kimi: ["moonshotai", "moonshot"],
   "kimi-ai": ["moonshotai", "moonshot"],
   meta: ["meta", "meta-llama"],
-  devin: ["devin", "cognition"],
+  // 作者：long。Devin 代理模型可能按原厂计费，依次匹配其自有目录与 canonical 上游价格。
+  devin: ["devin", "cognition", "anthropic", "openai", "google", "moonshotai", "zhipuai", "nvidia", "deepseek", "xai"],
+  // 作者：long。Copilot 代理价格优先按底层模型厂商匹配，没有厂商项时才回退到 Copilot 目录。
+  copilot: ["anthropic", "openai", "google", "xai", "moonshotai", "github-copilot"],
+  // 作者：long。Google AI Ultra 通过 Interactions 使用 Google 模型目录和对应 Token 计价语义。
+  "google-ultra": ["google"],
+  google_ultra: ["google"],
 };
 
 /** Common model shorthand aliases mapping to canonical models.dev IDs. */
@@ -639,11 +645,17 @@ export function suggestPrices(
 
 // ---------- Cost Calculations ----------
 
-function tokenSemantics(provider: string | undefined): TokenSemantics {
+function tokenSemantics(provider: string | undefined, model?: string): TokenSemantics {
   const value = (provider ?? "").trim().toLowerCase();
   if (value.startsWith("openai-compat") || value.includes("openaicompat")) return "subset";
   if (value.includes("claude") || value.includes("anthropic")) return "independent";
-  for (const marker of ["gemini", "aistudio", "antigravity", "vertex", "interaction"]) {
+  // 作者：long。Copilot 的 Claude 缓存独立计量，OpenAI 兼容模型则包含在输入 Token 中。
+  if (value === "copilot") {
+    const bareModel = (model ?? "").trim().toLowerCase().replace(/^.*\//, "");
+    return bareModel.startsWith("claude-") ? "independent" : "subset";
+  }
+  // 作者：long。Interactions 的 reasoning tokens 按独立输出项计价，不从输入 Token 中扣减。
+  for (const marker of ["gemini", "aistudio", "antigravity", "google-ultra", "google_ultra", "vertex", "interaction"]) {
     if (value.includes(marker)) return "separateReasoning";
   }
   return "subset";
@@ -719,7 +731,7 @@ export function recordCost(table: PricingTable | null, record: StoredRecord): Re
     provider: record.provider,
   });
   if (!match) return null;
-  const semantics = tokenSemantics(record.provider);
+  const semantics = tokenSemantics(record.provider, record.response_model || record.model || record.alias);
   const usage = usageOfRecord(record);
   const multiplier = providerMultiplier(record.provider);
   const breakdown = calculateBreakdown(match.price, usage, semantics);
@@ -761,7 +773,7 @@ function calculateGroupCost(table: PricingTable | null, group: GroupStat): Group
   const provider = group.secondary ?? "";
   const match = priceFor(table, { model: group.name, provider });
   if (!match) return null;
-  const semantics = tokenSemantics(provider);
+  const semantics = tokenSemantics(provider, group.name);
   const usage = usageOfGroup(group);
   const multiplier = providerMultiplier(provider);
   const breakdown = calculateBreakdown(match.price, usage, semantics);

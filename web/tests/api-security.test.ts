@@ -60,6 +60,18 @@ test("overview selects compact projection and forwards cancellation", async () =
   assert.equal(init?.signal, controller.signal);
 });
 
+test("records forwards account_id and keeps fractional measurements from the response", async () => {
+  setBrowser();
+  const measurements = [{ name: "credits", value: 1.25, unit: "credits" }];
+  const fetchMock = mock.method(globalThis, "fetch", async () =>
+    Response.json({ total: 1, page: 1, page_size: 20, items: [{ account_id: "acct/alpha", measurements }] }),
+  );
+  const response = await fetchRecords(key, { ...filters, accountId: "acct/alpha" }, 1, 20);
+  const url = new URL(String(fetchMock.mock.calls[0].arguments[0]));
+  assert.equal(url.searchParams.get("account_id"), "acct/alpha");
+  assert.deepEqual(response.items[0].measurements, measurements);
+});
+
 const browserGlobals = ["window", "localStorage", "sessionStorage"] as const;
 const descriptors = new Map(browserGlobals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 

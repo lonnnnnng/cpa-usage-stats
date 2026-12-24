@@ -84,6 +84,7 @@ const EMPTY_FILTERS: RecordsFilters = {
   provider: "",
   apiKey: "",
   authId: "",
+  accountId: "",
   sessionId: "",
   traceId: "",
   selectionId: "",
@@ -223,6 +224,7 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
         .filter(Boolean)
         .join(" · "),
     },
+    ...(record.account_id ? [{ label: t("records.detail.account_id"), value: record.account_id }] : []),
     { label: t("records.detail.executor"), value: record.executor_type },
     { label: t("records.detail.source"), value: record.source },
     { label: t("records.detail.reasoning_effort"), value: record.reasoning_effort },
@@ -373,6 +375,21 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
         ))}
       </div>
 
+      {record.measurements && record.measurements.length > 0 && (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t pt-2 text-xs">
+          <span className="text-muted-foreground">{t("records.detail.measurements")}</span>
+          {record.measurements.map((measurement) => (
+            <span key={`${measurement.name}-${measurement.unit ?? ""}`} className="inline-flex items-baseline gap-1">
+              <span className="font-mono text-foreground">{measurement.name}</span>
+              <span className="font-mono font-medium tabular-nums text-primary">
+                {formatters.formatMeasurement(measurement.value)}
+                {measurement.unit ? ` ${measurement.unit}` : ""}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* 其余元信息一行一项，固定标签列让值左对齐 */}
       <div className="grid gap-1.5 border-t pt-2.5">
         {metaItems.map((item) => (
@@ -491,6 +508,7 @@ export function RecordsTab({
         provider: filters.provider,
         apiKey: filters.apiKey,
         authId: filters.authId,
+        accountId: filters.accountId,
         sessionId: filters.sessionId,
         traceId: filters.traceId,
         selectionId: filters.selectionId,
@@ -521,6 +539,7 @@ export function RecordsTab({
     Boolean(filters.provider) ||
     Boolean(filters.apiKey) ||
     Boolean(filters.authId) ||
+    Boolean(filters.accountId) ||
     filters.status !== "all" ||
     Boolean(filters.statusCode) ||
     Boolean(filters.startTime) ||
@@ -580,12 +599,30 @@ export function RecordsTab({
               className="cpa-record-filter-control w-full min-w-0"
             />
 
+            {/* 作者：long。凭据与账户 ID 共用一个筛选位，避免挤压现有七项筛选布局。 */}
             <FilterSelect
-              value={filters.authId}
-              onChange={(value) => setFilter({ authId: value })}
+              value={
+                filters.accountId ? `account:${filters.accountId}` : filters.authId ? `auth:${filters.authId}` : ""
+              }
+              onChange={(value) => {
+                if (value.startsWith("account:")) {
+                  setFilter({ accountId: value.slice("account:".length), authId: "" });
+                } else {
+                  setFilter({ authId: value.startsWith("auth:") ? value.slice("auth:".length) : "", accountId: "" });
+                }
+              }}
               label={t("records.filter.auth_label")}
               allLabel={t("records.filter.auth_all")}
-              options={options.auths.map((auth) => ({ value: auth, label: auth }))}
+              options={[
+                ...options.auths.map((auth) => ({
+                  value: `auth:${auth}`,
+                  label: `${t("records.filter.auth_label")} · ${auth}`,
+                })),
+                ...(options.account_ids ?? []).map((id) => ({
+                  value: `account:${id}`,
+                  label: `${t("records.detail.account_id")} · ${id}`,
+                })),
+              ]}
               className="cpa-record-filter-control w-full min-w-0"
             />
 

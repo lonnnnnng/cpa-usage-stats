@@ -9,6 +9,7 @@ const filters: RecordsFilters = {
   provider: "",
   apiKey: "",
   authId: "",
+  accountId: "",
   sessionId: "",
   traceId: "",
   selectionId: "",
@@ -68,6 +69,10 @@ test("pagination never changes summary or option cache keys; credentials isolate
   assert.deepEqual(a.summary.queryKey, b.summary.queryKey);
   assert.deepEqual(a.options.queryKey, b.options.queryKey);
   assert.notDeepEqual(a.records.queryKey, b.records.queryKey);
+  assert.notDeepEqual(
+    a.records.queryKey,
+    usageQueryOptions("synthetic-a", "all", { ...filters, accountId: "account-a" }, 1, 15).records.queryKey,
+  );
   assert.notDeepEqual(a.options.queryKey, usageQueryOptions("synthetic-b", "all", filters, 1, 15).options.queryKey);
 });
 

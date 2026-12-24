@@ -39,6 +39,7 @@ const EMPTY_FILTERS: RecordsFilters = {
   provider: "",
   apiKey: "",
   authId: "",
+  accountId: "",
   sessionId: "",
   traceId: "",
   selectionId: "",
@@ -158,6 +159,7 @@ export function Dashboard() {
     providers: [],
     api_keys: [],
     auths: [],
+    account_ids: [],
     failure_status_codes: [],
   };
   const empty = !summaryQuery.isPlaceholderData && summary !== null && summary.total_requests === 0;

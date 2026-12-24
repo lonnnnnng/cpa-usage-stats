@@ -261,7 +261,7 @@ func (c *overviewCache) get(filter model.UsageFilter, hourly, refresh bool) (*mo
 				}
 			}
 			e = &overviewEntry{filter: filter, hourly: hourly}
-			e.baseBytes = 512 + len(key) + len(filter.Model) + len(filter.Provider) + len(filter.APIKey) + len(filter.AuthID) + len(filter.Session) + len(filter.Trace) + len(filter.Selection) + len(filter.Keyword)
+			e.baseBytes = 512 + len(key) + len(filter.Model) + len(filter.Provider) + len(filter.APIKey) + len(filter.AuthID) + len(filter.AccountID) + len(filter.Session) + len(filter.Trace) + len(filter.Selection) + len(filter.Keyword)
 			e.bytes = e.baseBytes
 			c.bytes += e.bytes
 			c.entries[key] = e

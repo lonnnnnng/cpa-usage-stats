@@ -209,6 +209,7 @@ func parseFilterAtWithError(q map[string][]string, now time.Time) (model.UsageFi
 		Provider:  get("provider"),
 		APIKey:    get("api_key"),
 		AuthID:    get("auth_id"),
+		AccountID: get("account_id"),
 		Session:   get("session_id"),
 		Trace:     get("trace_id"),
 		Selection: get("selection_id"),

@@ -115,6 +115,7 @@ export interface StoredRecord {
   access_provider?: string;
   auth_id: string;
   auth_index: string;
+  account_id?: string;
   auth_type: string;
   source: string;
   reasoning_effort: string;
@@ -154,6 +155,13 @@ export interface StoredRecord {
   text_output_tokens?: number | null;
   image_output_tokens?: number | null;
   audio_output_tokens?: number | null;
+  measurements?: UsageMeasurement[];
+}
+
+export interface UsageMeasurement {
+  name: string;
+  value: number;
+  unit?: string;
 }
 
 export interface RecordListResponse {
@@ -168,6 +176,7 @@ export interface OptionsResponse {
   providers: string[];
   api_keys: string[];
   auths: string[];
+  account_ids?: string[];
   failure_status_codes: number[];
 }
 
@@ -207,6 +216,7 @@ export interface RecordsFilters {
   provider: string;
   apiKey: string;
   authId: string;
+  accountId: string;
   sessionId: string;
   traceId: string;
   selectionId: string;
