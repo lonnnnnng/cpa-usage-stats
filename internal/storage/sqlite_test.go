@@ -115,6 +115,60 @@ func TestStorageSummaryRecordsAndRetention(t *testing.T) {
 	}
 }
 
+func TestOptionsCacheTracksInsertDeleteAndProtectsSnapshots(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "options.db"))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer store.Close()
+
+	if err := store.InsertBatch([]model.UsageRecord{{
+		RequestID: "options-old", Model: "z-model", Provider: "z-provider", APIKey: "z-key", AuthID: "z-auth", RequestedAt: time.Now(),
+	}}); err != nil {
+		t.Fatalf("InsertBatch initial: %v", err)
+	}
+	first, err := store.GetOptions()
+	if err != nil {
+		t.Fatalf("GetOptions initial: %v", err)
+	}
+	first.Models[0] = "caller-mutation"
+	second, err := store.GetOptions()
+	if err != nil || len(second.Models) != 1 || second.Models[0] != "z-model" {
+		t.Fatalf("cached options were mutated by caller: options=%+v err=%v", second, err)
+	}
+
+	if err := store.InsertBatch([]model.UsageRecord{{
+		RequestID: "options-new", Model: "a-model", Provider: "a-provider", APIKey: "a-key", AuthID: "a-auth",
+		RequestedAt: time.Now(), Failed: true, Failure: model.UsageFailure{StatusCode: 503},
+	}}); err != nil {
+		t.Fatalf("InsertBatch new: %v", err)
+	}
+	updated, err := store.GetOptions()
+	if err != nil {
+		t.Fatalf("GetOptions after insert: %v", err)
+	}
+	if len(updated.Models) != 2 || updated.Models[0] != "a-model" || updated.Models[1] != "z-model" ||
+		len(updated.Providers) != 2 || updated.Providers[0] != "a-provider" ||
+		len(updated.APIKeys) != 2 || updated.APIKeys[0] != "a-key" ||
+		len(updated.Auths) != 2 || updated.Auths[0] != "a-auth" ||
+		len(updated.FailureStatusCodes) != 1 || updated.FailureStatusCodes[0] != 503 {
+		t.Fatalf("options did not include the committed record: %+v", updated)
+	}
+
+	deleted, err := store.DeleteFilter(model.UsageFilter{Model: "a-model"})
+	if err != nil || deleted != 1 {
+		t.Fatalf("DeleteFilter: deleted=%d err=%v", deleted, err)
+	}
+	rebuilt, err := store.GetOptions()
+	if err != nil {
+		t.Fatalf("GetOptions after delete: %v", err)
+	}
+	if len(rebuilt.Models) != 1 || rebuilt.Models[0] != "z-model" || len(rebuilt.Providers) != 1 ||
+		len(rebuilt.APIKeys) != 1 || len(rebuilt.Auths) != 1 || len(rebuilt.FailureStatusCodes) != 0 {
+		t.Fatalf("options retained deleted values: %+v", rebuilt)
+	}
+}
+
 func TestStorageStatsAndVacuum(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {

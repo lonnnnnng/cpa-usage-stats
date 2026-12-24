@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -171,11 +172,13 @@ func normalizeHTTPStatusCode(value int) int {
 
 // Storage handles SQLite persistent storage.
 type Storage struct {
-	db         *sql.DB
-	dbPath     string
-	mu         sync.RWMutex
-	cacheOnce  sync.Once
-	cacheState *overviewCache
+	db           *sql.DB
+	dbPath       string
+	mu           sync.RWMutex
+	optionsMu    sync.RWMutex
+	optionsCache *model.OptionsResponse
+	cacheOnce    sync.Once
+	cacheState   *overviewCache
 }
 
 // New creates and initializes a SQLite storage instance.
@@ -415,6 +418,7 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 	defer stmt.Close()
 
 	var inserted int64
+	insertedRecords := make([]model.UsageRecord, 0, len(records))
 	for _, r := range records {
 		reqAt := r.RequestedAt
 		if reqAt.IsZero() {
@@ -499,12 +503,16 @@ func (s *Storage) InsertBatch(records []model.UsageRecord) error {
 			return err
 		}
 		inserted += count
+		if count > 0 {
+			insertedRecords = append(insertedRecords, r)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	// 作者：long。只有真正提交的新用量才标脏；重放被去重的批次不能触发无用全量刷新。
 	if inserted > 0 {
+		s.addInsertedOptions(insertedRecords)
 		s.overviewCache().changed(false)
 	}
 	return nil
@@ -768,16 +776,40 @@ func (s *Storage) DeleteFilter(filter model.UsageFilter) (int64, error) {
 		return 0, fmt.Errorf("commit delete transaction: %w", err)
 	}
 	if deleted > 0 {
+		s.invalidateOptions()
 		s.overviewCache().changed(false)
 	}
 	return deleted, nil
 }
 
-// GetOptions returns distinct non-empty filter values for dashboard dropdowns.
+// GetOptions 返回筛选下拉项快照；写入只增量补充新值，删除后才重建，避免每分钟反复扫描历史表。作者：long。
 func (s *Storage) GetOptions() (*model.OptionsResponse, error) {
+	// 作者：long。先取得存储读锁，让已提交写入和对应缓存更新作为一个整体对筛选页可见。
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	s.optionsMu.RLock()
+	if s.optionsCache != nil {
+		response := cloneOptions(s.optionsCache)
+		s.optionsMu.RUnlock()
+		return response, nil
+	}
+	s.optionsMu.RUnlock()
 
+	// 作者：long。缓存首次构建与并发读取串行，避免多个请求同时扫描相同的历史字段。
+	s.optionsMu.Lock()
+	defer s.optionsMu.Unlock()
+	if s.optionsCache != nil {
+		return cloneOptions(s.optionsCache), nil
+	}
+	response, err := s.queryOptions()
+	if err != nil {
+		return nil, err
+	}
+	s.optionsCache = response
+	return cloneOptions(response), nil
+}
+
+func (s *Storage) queryOptions() (*model.OptionsResponse, error) {
 	distinct := func(column string) ([]string, error) {
 		rows, err := s.db.Query(fmt.Sprintf(
 			"SELECT DISTINCT %s FROM usage_records WHERE %s != '' ORDER BY %s", column, column, column))
@@ -827,6 +859,66 @@ func (s *Storage) GetOptions() (*model.OptionsResponse, error) {
 		return nil, fmt.Errorf("iterate failure status options: %w", err)
 	}
 	return resp, nil
+}
+
+func cloneOptions(source *model.OptionsResponse) *model.OptionsResponse {
+	return &model.OptionsResponse{
+		Models:             append([]string{}, source.Models...),
+		Providers:          append([]string{}, source.Providers...),
+		APIKeys:            append([]string{}, source.APIKeys...),
+		Auths:              append([]string{}, source.Auths...),
+		FailureStatusCodes: append([]int{}, source.FailureStatusCodes...),
+	}
+}
+
+func (s *Storage) addInsertedOptions(records []model.UsageRecord) {
+	s.optionsMu.Lock()
+	defer s.optionsMu.Unlock()
+	if s.optionsCache == nil {
+		return
+	}
+	for _, record := range records {
+		s.optionsCache.Models = addSortedString(s.optionsCache.Models, record.Model)
+		s.optionsCache.Providers = addSortedString(s.optionsCache.Providers, record.Provider)
+		s.optionsCache.APIKeys = addSortedString(s.optionsCache.APIKeys, record.APIKey)
+		s.optionsCache.Auths = addSortedString(s.optionsCache.Auths, record.AuthID)
+		if record.Failed {
+			s.optionsCache.FailureStatusCodes = addSortedStatus(s.optionsCache.FailureStatusCodes, normalizeHTTPStatusCode(record.Failure.StatusCode))
+		}
+	}
+}
+
+func (s *Storage) invalidateOptions() {
+	s.optionsMu.Lock()
+	s.optionsCache = nil
+	s.optionsMu.Unlock()
+}
+
+// addSortedString 在保持 SQL 排序契约的同时去重，避免新明细写入后重扫整张表。作者：long。
+func addSortedString(values []string, value string) []string {
+	if value == "" {
+		return values
+	}
+	index := sort.SearchStrings(values, value)
+	if index < len(values) && values[index] == value {
+		return values
+	}
+	values = append(values, "")
+	copy(values[index+1:], values[index:])
+	values[index] = value
+	return values
+}
+
+// addSortedStatus 维持失败状态筛选项的升序，包含 CPA 归一化后的未知状态 0。作者：long。
+func addSortedStatus(values []int, value int) []int {
+	index := sort.SearchInts(values, value)
+	if index < len(values) && values[index] == value {
+		return values
+	}
+	values = append(values, 0)
+	copy(values[index+1:], values[index:])
+	values[index] = value
+	return values
 }
 
 // Stats reports file sizes, record counts and reclaimable space. File sizes
@@ -958,6 +1050,7 @@ func (s *Storage) DeleteRange(start, end *time.Time) (int64, error) {
 	}
 	// 作者：long。删除提交后立即失效，即使后续 VACUUM 失败，也不能继续显示已删除记录。
 	if count > 0 {
+		s.invalidateOptions()
 		s.overviewCache().changed(true)
 	}
 	return count, nil
