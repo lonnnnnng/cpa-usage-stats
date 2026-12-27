@@ -156,12 +156,7 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
   if (!cost) return <span className="text-muted-foreground">-</span>;
   const multiplierLabel = Number.isInteger(cost.multiplier) ? cost.multiplier.toFixed(1) : String(cost.multiplier);
 
-  const matchLabel =
-    cost.match.matchType === "custom"
-      ? t("pricing.match.custom")
-      : cost.match.matchType === "fuzzy"
-        ? t("pricing.match.fuzzy", { id: `${cost.match.providerId}/${cost.match.modelId}` })
-        : t("pricing.match.exact", { id: `${cost.match.providerId}/${cost.match.modelId}` });
+  const matchLabel = priceMatchLabel(cost);
 
   return (
     <Tooltip>
@@ -196,15 +191,61 @@ function CostCell({ cost }: { cost: RecordCost | null }) {
   );
 }
 
-function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCost | null }) {
-  const { formatNumber, formatCost } = formatters;
-  const cacheRead = effectiveCacheRead(record);
+function priceMatchLabel(cost: RecordCost): string {
+  if (cost.match.matchType === "custom") return t("pricing.match.custom");
+  const id = `${cost.match.providerId}/${cost.match.modelId}`;
+  return cost.match.matchType === "fuzzy" ? t("pricing.match.fuzzy", { id }) : t("pricing.match.exact", { id });
+}
 
-  // 字段压成一行行的内联条目；长值截断并悬浮展示，避免每条记录展开后占据整屏
+function RecordDetails({
+  record,
+  cost,
+  throughput,
+}: {
+  record: StoredRecord;
+  cost: RecordCost | null;
+  throughput: string | null;
+}) {
+  const { formatNumber, formatCost, formatUnitPrice } = formatters;
+  const cacheRead = effectiveCacheRead(record);
+  const cacheReadFallback = cacheRead !== record.cache_read_tokens;
+  const status = record.failed
+    ? record.status_code >= 100 && record.status_code <= 599
+      ? `HTTP ${record.status_code}`
+      : t("records.detail.unknown_status")
+    : t("records.detail.status_success");
+  const multiplierLabel = cost
+    ? Number.isInteger(cost.multiplier)
+      ? cost.multiplier.toFixed(1)
+      : String(cost.multiplier)
+    : "";
+
+  // 作者：long。详情弹框必须能单独识别这条调用，别名和响应模型只在与请求模型不同时增加。
   const metaItems: { label: string; value: string; badge?: boolean }[] = [
+    { label: t("records.detail.provider"), value: record.provider },
+    { label: t("records.detail.model"), value: record.model },
+    ...(record.alias && record.alias !== record.model
+      ? [{ label: t("records.detail.alias"), value: record.alias }]
+      : []),
+    ...(record.response_model && record.response_model !== record.model
+      ? [{ label: t("records.detail.response_model"), value: record.response_model }]
+      : []),
+    { label: t("records.detail.requested_at"), value: formatDateTimeFull(record.requested_at) },
+    { label: t("records.detail.status"), value: status, badge: record.failed },
+    { label: t("records.detail.latency"), value: record.latency_ms > 0 ? formatDuration(record.latency_ms) : "—" },
+    { label: t("records.detail.ttft"), value: recordTTFT(record) === null ? "—" : formatDuration(record.ttft_ms) },
+    { label: t("records.detail.tps"), value: throughput ? t("records.row.throughput", { value: throughput }) : "—" },
+    {
+      label: t("records.detail.request_size"),
+      value: record.request_body_bytes == null ? "—" : formatBytes(record.request_body_bytes, 3),
+    },
+    {
+      label: t("records.detail.response_size"),
+      value: record.response_body_bytes == null ? "—" : formatBytes(record.response_body_bytes, 3),
+    },
     { label: t("records.detail.request_id"), value: record.request_id },
     { label: t("records.detail.trace_id"), value: record.trace_id },
-    { label: "Selection ID", value: record.selection_id },
+    { label: t("records.detail.selection_id"), value: record.selection_id },
     { label: t("records.detail.session_id"), value: record.session_id },
     ...(record.parent_session_id
       ? [{ label: t("records.detail.parent_session"), value: record.parent_session_id }]
@@ -216,7 +257,6 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
       ),
       badge: true,
     },
-    { label: t("records.detail.inbound_url"), value: t("records.detail.inbound_unavailable") },
     { label: t("records.detail.outbound_url"), value: record.base_url },
     {
       label: t("records.detail.auth"),
@@ -228,13 +268,13 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
     { label: t("records.detail.executor"), value: record.executor_type },
     { label: t("records.detail.source"), value: record.source },
     { label: t("records.detail.reasoning_effort"), value: record.reasoning_effort },
-    {
-      label: t("records.detail.service_tier"),
-      value:
-        [record.service_tier, record.effective_service_tier, record.response_service_tier]
-          .filter(Boolean)
-          .join(" → ") || "-",
-    },
+    ...(record.service_tier ? [{ label: t("records.detail.request_service_tier"), value: record.service_tier }] : []),
+    ...(record.effective_service_tier
+      ? [{ label: t("records.detail.effective_service_tier"), value: record.effective_service_tier }]
+      : []),
+    ...(record.response_service_tier
+      ? [{ label: t("records.detail.response_service_tier"), value: record.response_service_tier }]
+      : []),
     {
       label: t("records.detail.mode"),
       value: [
@@ -267,27 +307,25 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
       color: "var(--metric-output)",
       value: formatNumber(record.output_tokens),
     },
-    ...(record.reasoning_tokens > 0
-      ? [
-          {
-            label: t("records.detail.token_reasoning"),
-            color: "var(--metric-reasoning)",
-            value: formatNumber(record.reasoning_tokens),
-          },
-        ]
-      : []),
-    ...(cacheRead > 0
-      ? [{ label: t("records.detail.token_cache_read"), color: "var(--metric-cache)", value: formatNumber(cacheRead) }]
-      : []),
-    ...(record.cache_creation_tokens > 0
-      ? [
-          {
-            label: t("records.detail.token_cache_write"),
-            color: "var(--metric-write)",
-            value: formatNumber(record.cache_creation_tokens),
-          },
-        ]
-      : []),
+    {
+      label: t("records.detail.token_reasoning"),
+      color: "var(--metric-reasoning)",
+      value:
+        record.reasoning_tokens > 0 ? formatNumber(record.reasoning_tokens) : t("records.detail.zero_or_unreported"),
+    },
+    {
+      label: t(cacheReadFallback ? "records.detail.token_cache_read_compat" : "records.detail.token_cache_read"),
+      color: "var(--metric-cache)",
+      value: cacheRead > 0 ? formatNumber(cacheRead) : t("records.detail.zero_or_unreported"),
+    },
+    {
+      label: t("records.detail.token_cache_write"),
+      color: "var(--metric-write)",
+      value:
+        record.cache_creation_tokens > 0
+          ? formatNumber(record.cache_creation_tokens)
+          : t("records.detail.zero_or_unreported"),
+    },
     // 作者：long。显式零值也展示，只有上游未提供的细分才隐藏，避免混淆未知与零消耗。
     ...(record.cache_creation_5m_tokens != null
       ? [
@@ -375,18 +413,87 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
         ))}
       </div>
 
+      {[
+        record.input_tokens,
+        record.output_tokens,
+        record.total_tokens,
+        record.reasoning_tokens,
+        record.cache_read_tokens,
+        record.cache_creation_tokens,
+      ].some((value) => value === 0) && (
+        <p className="text-[10px] text-muted-foreground">{t("records.detail.token_zero_note")}</p>
+      )}
+      {(record.request_body_bytes != null || record.response_body_bytes != null) && (
+        <p className="text-[10px] text-muted-foreground">{t("records.detail.body_size_note")}</p>
+      )}
+      {(record.cache_creation_5m_tokens != null || record.cache_creation_1h_tokens != null) && (
+        <p className="text-[10px] text-muted-foreground">{t("records.detail.cache_write_ttl_note")}</p>
+      )}
+
+      {cost && (
+        <div className="space-y-1 border-t pt-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="font-medium">{t("records.detail.cost_breakdown")}</span>
+            <span className="text-[10px] text-muted-foreground">
+              {priceMatchLabel(cost)} · {t("records.detail.multiplier", { value: multiplierLabel })}
+            </span>
+          </div>
+          <p className="text-[10px] text-muted-foreground">{t("records.detail.cost_estimate_note")}</p>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-5">
+            <CostPart
+              label={t("pricing.breakdown.input")}
+              value={cost.breakdown.uncachedCost}
+              formatCost={formatCost}
+            />
+            <CostPart
+              label={t("pricing.breakdown.cache_read")}
+              value={cost.breakdown.cacheReadCost}
+              formatCost={formatCost}
+            />
+            <CostPart
+              label={t("records.detail.cost_cache_write")}
+              value={cost.breakdown.cacheWriteCost}
+              formatCost={formatCost}
+            />
+            <CostPart label={t("pricing.breakdown.output")} value={cost.breakdown.outputCost} formatCost={formatCost} />
+            <CostPart
+              label={t("pricing.breakdown.reasoning")}
+              value={cost.breakdown.reasoningCost}
+              formatCost={formatCost}
+            />
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            {t("records.detail.unit_prices", {
+              input: formatUnitPrice(cost.match.price.input),
+              cacheRead: formatUnitPrice(cost.match.price.cacheRead ?? cost.match.price.input),
+              cacheWrite: formatUnitPrice(cost.match.price.cacheWrite ?? cost.match.price.input),
+              output: formatUnitPrice(cost.match.price.output),
+              reasoning: formatUnitPrice(cost.match.price.reasoning ?? cost.match.price.output),
+            })}
+          </div>
+        </div>
+      )}
+
       {record.measurements && record.measurements.length > 0 && (
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t pt-2 text-xs">
           <span className="text-muted-foreground">{t("records.detail.measurements")}</span>
-          {record.measurements.map((measurement) => (
-            <span key={`${measurement.name}-${measurement.unit ?? ""}`} className="inline-flex items-baseline gap-1">
-              <span className="font-mono text-foreground">{measurement.name}</span>
-              <span className="font-mono font-medium tabular-nums text-primary">
-                {formatters.formatMeasurement(measurement.value)}
-                {measurement.unit ? ` ${measurement.unit}` : ""}
-              </span>
-            </span>
-          ))}
+          {(() => {
+            const occurrences = new Map<string, number>();
+            return record.measurements?.map((measurement) => {
+              const identity = `${measurement.name}-${measurement.unit ?? ""}-${measurement.value}`;
+              const occurrence = occurrences.get(identity) ?? 0;
+              occurrences.set(identity, occurrence + 1);
+              return (
+                <span key={`${identity}-${occurrence}`} className="inline-flex items-baseline gap-1">
+                  <span className="font-mono text-foreground">{measurement.name}</span>
+                  <span className="font-mono font-medium tabular-nums text-primary">
+                    {formatters.formatMeasurement(measurement.value)}
+                    {measurement.unit ? ` ${measurement.unit}` : ""}
+                  </span>
+                </span>
+              );
+            });
+          })()}
         </div>
       )}
 
@@ -397,6 +504,23 @@ function RecordDetails({ record, cost }: { record: StoredRecord; cost: RecordCos
         ))}
       </div>
     </div>
+  );
+}
+
+function CostPart({
+  label,
+  value,
+  formatCost,
+}: {
+  label: string;
+  value: number;
+  formatCost: (value: number) => string;
+}) {
+  return (
+    <span className="flex min-w-0 items-baseline justify-between gap-2">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-mono tabular-nums">{formatCost(value)}</span>
+    </span>
   );
 }
 
@@ -415,7 +539,7 @@ function CompactItem({ label, value, badge }: { label: string; value: string; ba
     <div className="grid min-w-0 grid-cols-[6.5rem_minmax(0,1fr)_auto] items-baseline gap-2 text-xs sm:grid-cols-[11rem_minmax(0,1fr)_auto]">
       <span className="min-w-0 text-muted-foreground">{label}</span>
       {badge ? (
-        <Badge variant="secondary" className="max-w-48 justify-self-start truncate font-mono font-normal">
+        <Badge variant="secondary" title={text} className="max-w-48 justify-self-start truncate font-mono font-normal">
           {text}
         </Badge>
       ) : (
@@ -429,7 +553,7 @@ function CompactItem({ label, value, badge }: { label: string; value: string; ba
           size="icon-xs"
           className="shrink-0 text-muted-foreground hover:text-foreground"
           title={t("common.copy")}
-          aria-label={t("common.copy")}
+          aria-label={`${t("common.copy")} ${label}`}
           onClick={handleCopy}
         >
           {copied ? <Check className="size-3 text-primary" /> : <Copy className="size-3" />}
@@ -1084,7 +1208,7 @@ function RecordRow({
           ) : (
             <>
               <DialogTitle>{t("records.title")}</DialogTitle>
-              <RecordDetails record={record} cost={cost} />
+              <RecordDetails record={record} cost={cost} throughput={throughput} />
             </>
           )}
         </DialogContent>

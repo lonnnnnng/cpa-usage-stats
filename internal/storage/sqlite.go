@@ -34,6 +34,16 @@ const (
 	maxErrorType = 64
 )
 
+// 作者：long。失败响应头按诊断用途白名单保存，不能因上游自定义凭据头名称而落库敏感值。
+var safeFailureHeaders = map[string]struct{}{
+	"content-type": {}, "retry-after": {},
+	"request-id": {}, "x-request-id": {}, "x-correlation-id": {}, "cf-ray": {},
+	"openai-request-id": {}, "anthropic-request-id": {},
+	"ratelimit-limit": {}, "ratelimit-remaining": {}, "ratelimit-reset": {},
+	"x-ratelimit-limit-requests": {}, "x-ratelimit-remaining-requests": {}, "x-ratelimit-reset-requests": {},
+	"x-ratelimit-limit-tokens": {}, "x-ratelimit-remaining-tokens": {}, "x-ratelimit-reset-tokens": {},
+}
+
 // These expressions normalize the two cache counter layouts emitted by CPA:
 // OpenAI-compatible records include cache reads inside input_tokens, whereas
 // Anthropic records keep uncached input, cache reads, and cache writes apart.
@@ -220,8 +230,8 @@ func serializeFailureHeaders(failed bool, headers http.Header) string {
 	}
 	filtered := make(map[string][]string)
 	for k, vals := range headers {
-		lower := strings.ToLower(k)
-		if lower == "authorization" || lower == "proxy-authorization" || lower == "cookie" || lower == "set-cookie" {
+		name := http.CanonicalHeaderKey(strings.TrimSpace(k))
+		if _, ok := safeFailureHeaders[strings.ToLower(name)]; !ok {
 			continue
 		}
 		cleanVals := make([]string, 0, len(vals))
@@ -231,7 +241,7 @@ func serializeFailureHeaders(failed bool, headers http.Header) string {
 			}
 			cleanVals = append(cleanVals, v)
 		}
-		filtered[k] = cleanVals
+		filtered[name] = append(filtered[name], cleanVals...)
 	}
 	if len(filtered) == 0 {
 		return ""

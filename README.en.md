@@ -38,6 +38,8 @@ Repeated usage with the same nonempty execution Request ID is ignored while its 
 
 Model, provider, client key, credential and execution result filters match stored values. Exact trace/session/selection IDs are under Advanced filters; selection IDs require scheduler reporting. Search matches literal substrings in request/trace/selection/session IDs, model, alias, client key and failure body; `%` and `_` are literal characters. Combined normalized debouncing avoids page resets caused by whitespace. Record filters do not affect the overview. Options refresh every 60 seconds while viewing records, stopping on authentication failure.
 
+The record detail dialog is self-contained with requested model, provider, timestamp, result, latency/TPS, observed body sizes, token values and a pricing breakdown. Alias and response model appear when they differ from the requested model. Legacy cache-read fallback is labeled. Base token counters cannot distinguish a reported zero from an omitted value. Costs use the current price catalog and multiplier and are not upstream billing records. Inbound paths and successful HTTP status codes have no source in CPA usage data and are not fabricated. Failed response headers are stored from a diagnostic allowlist only.
+
 ### Summary API
 
 `GET /v0/management/plugins/cpa-usage-stats/summary` retains the complete response and existing range/filter parameters.

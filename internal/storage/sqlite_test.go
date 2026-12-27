@@ -519,11 +519,14 @@ func TestFailureHeadersSaved(t *testing.T) {
 		Failure:     model.UsageFailure{StatusCode: 429, Body: "rate limited"},
 		RequestedAt: time.Now(),
 		ResponseHeaders: map[string][]string{
-			"Content-Type":  {"application/json"},
-			"Retry-After":   {"30"},
-			"X-Request-Id":  {"trace-xyz"},
-			"Set-Cookie":    {"secret_session=123"},
-			"Authorization": {"Bearer secret"},
+			"Content-Type":                   {"application/json"},
+			"Retry-After":                    {"30"},
+			"X-Request-Id":                   {"trace-xyz"},
+			"X-RateLimit-Remaining-Requests": {"12"},
+			"Server":                         {"proxy-name"},
+			"X-Api-Key":                      {"secret-api-key"},
+			"Set-Cookie":                     {"secret_session=123"},
+			"Authorization":                  {"Bearer secret"},
 		},
 	}
 
@@ -554,11 +557,20 @@ func TestFailureHeadersSaved(t *testing.T) {
 			if _, ok := item.ResponseHeaders["Authorization"]; ok {
 				t.Errorf("Authorization should have been filtered out")
 			}
+			if _, ok := item.ResponseHeaders["X-Api-Key"]; ok {
+				t.Errorf("non-standard API key header should have been filtered out")
+			}
+			if _, ok := item.ResponseHeaders["Server"]; ok {
+				t.Errorf("unnecessary response header should have been filtered out")
+			}
 			if item.ResponseHeaders["Retry-After"][0] != "30" {
 				t.Errorf("expected Retry-After 30, got %v", item.ResponseHeaders["Retry-After"])
 			}
 			if item.ResponseHeaders["X-Request-Id"][0] != "trace-xyz" {
 				t.Errorf("expected X-Request-Id trace-xyz, got %v", item.ResponseHeaders["X-Request-Id"])
+			}
+			if item.ResponseHeaders["X-Ratelimit-Remaining-Requests"][0] != "12" {
+				t.Errorf("expected rate-limit header to be kept, got %v", item.ResponseHeaders)
 			}
 		}
 	}
