@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -12,6 +13,77 @@ import (
 
 	"cpa-usage-stats/internal/model"
 )
+
+func TestSummaryScanKeepsIndependentRows(t *testing.T) {
+	s := cachedStore(t)
+	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	zero, requestBytes, responseBytes := int64(0), int64(100), int64(200)
+	records := make([]model.UsageRecord, 3)
+	for i := range records {
+		name := fmt.Sprintf("row-%d", i)
+		records[i] = model.UsageRecord{RequestID: name, Model: name, Provider: name, APIKey: name, AuthID: name,
+			SessionID: name, TraceID: name, SelectionID: name, RequestedAt: start.Add(time.Duration(i) * 24 * time.Hour),
+			Latency: time.Duration(i+1) * time.Second, Detail: model.UsageDetail{TotalTokens: int64(i + 1)}}
+	}
+	records[0].RequestBodyBytes = &requestBytes
+	records[1].ResponseBodyBytes = &responseBytes
+	records[2].RequestBodyBytes, records[2].ResponseBodyBytes = &zero, &zero
+	if err := s.InsertBatch(records); err != nil {
+		t.Fatal(err)
+	}
+	for _, overview := range []bool{false, true} {
+		v, err := s.summary(model.UsageFilter{}, false, overview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 作者：long。逐行复用不能串用身份或把上一行的字节数带入 NULL，显式零值仍应计为已采集样本。
+		if v.TotalRequests != 3 || v.TotalTokens != 6 || v.RequestBodySamples != 2 || v.ResponseBodySamples != 2 ||
+			v.RequestBodyBytes != 100 || v.ResponseBodyBytes != 200 {
+			t.Fatalf("scan leaked previous row: %+v", v)
+		}
+		for _, group := range [][]model.GroupStat{v.Models, v.Providers, v.APIKeys, v.Auths, v.Sessions, v.Traces, v.Selections} {
+			if overview && len(group) == 0 {
+				continue
+			}
+			if len(group) != 3 {
+				t.Fatalf("lost identities: %+v", group)
+			}
+			for i, g := range group {
+				n := int64(3 - i)
+				if g.Name != fmt.Sprintf("row-%d", n-1) || g.Requests != 1 || g.TotalTokens != n || g.P95LatencyMs != float64(n*1000) {
+					t.Fatalf("group mixed rows: %+v", g)
+				}
+			}
+		}
+		if len(v.Trend) != 3 || v.Trend[0].Tokens != 1 || v.Trend[1].Tokens != 2 || v.Trend[2].Tokens != 3 {
+			t.Fatalf("buckets mixed rows: %+v", v.Trend)
+		}
+	}
+}
+
+func TestSummaryPercentilesRetainExactRanks(t *testing.T) {
+	for _, count := range []int{0, 1, 2, 19, 20, 99, 100, 101, 1000} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			a := &summaryTotals{}
+			for i := 0; i < count; i++ {
+				// 作者：long。逆序和重复延迟一起覆盖最近秩边界，排序优化不能变为近似分位数。
+				a.add(&summaryRow{latency: int64((count-i)/3 + 1)})
+			}
+			sorted := append([]int64(nil), a.latencies...)
+			sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+			var want [3]float64
+			if count > 0 {
+				for i, percent := range []int{50, 95, 99} {
+					want[i] = float64(sorted[(count*percent+99)/100-1])
+				}
+			}
+			p50, p95, p99 := a.percentiles()
+			if got := [3]float64{p50, p95, p99}; got != want || !reflect.DeepEqual(a.latencies, sorted) {
+				t.Fatalf("percentiles=%v want=%v", got, want)
+			}
+		})
+	}
+}
 
 func TestSummaryUnchangedCountersMatchReleasedSQL(t *testing.T) {
 	s, err := New(filepath.Join(t.TempDir(), "usage.db"))

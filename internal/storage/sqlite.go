@@ -875,7 +875,8 @@ func (s *Storage) DeleteFilter(filter model.UsageFilter) (int64, error) {
 	}
 	if deleted > 0 {
 		s.invalidateOptions()
-		s.overviewCache().changed(false)
+		// 作者：long。清理返回后不能继续展示已删除用量，也不能让正在计算的旧快照重新发布。
+		s.overviewCache().changed(true)
 	}
 	return deleted, nil
 }

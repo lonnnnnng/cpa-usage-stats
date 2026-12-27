@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 
 	"cpa-usage-stats/internal/model"
@@ -83,8 +84,8 @@ func (a *summaryTotals) percentiles() (float64, float64, float64) {
 	if len(a.latencies) == 0 {
 		return 0, 0, 0
 	}
-	// 作者：long。沿用 CUME_DIST 的最近秩百分位，保留重复延迟、失败请求与小样本的原有统计口径。
-	sort.Slice(a.latencies, func(i, j int) bool { return a.latencies[i] < a.latencies[j] })
+	// 作者：long。直接排序整数避免每个分组的反射分配，继续用精确最近秩保留重复延迟、失败请求与小样本口径。
+	slices.Sort(a.latencies)
 	at := func(percent int) float64 { return float64(a.latencies[(len(a.latencies)*percent+99)/100-1]) }
 	return at(50), at(95), at(99)
 }
@@ -186,12 +187,14 @@ func (s *Storage) summaryContext(ctx context.Context, filter model.UsageFilter, 
 		groups[i] = summaryGroups{}
 	}
 	buckets := map[string]*summaryTotals{}
+	// 作者：long。Scan 的字段已在聚合时按值复制，复用承载行可避免全历史查询为每条记录分配一个逃逸对象。
+	var r summaryRow
+	dest := []any{&r.model, &r.provider, &r.key, &r.auth, &r.authIndex, &r.authType,
+		&r.session, &r.trace, &r.selection, &r.bucket, &r.failed, &r.tokens, &r.input, &r.output,
+		&r.reasoning, &r.cached, &r.read, &r.creation, &r.prompt, &r.latency, &r.ttft, &r.stream,
+		&r.requestBodyBytes, &r.responseBodyBytes}
 	for rows.Next() {
-		var r summaryRow
-		if err := rows.Scan(&r.model, &r.provider, &r.key, &r.auth, &r.authIndex, &r.authType,
-			&r.session, &r.trace, &r.selection, &r.bucket, &r.failed, &r.tokens, &r.input, &r.output,
-			&r.reasoning, &r.cached, &r.read, &r.creation, &r.prompt, &r.latency, &r.ttft, &r.stream,
-			&r.requestBodyBytes, &r.responseBodyBytes); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan summary row: %w", err)
 		}

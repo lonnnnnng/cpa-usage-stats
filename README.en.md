@@ -95,6 +95,8 @@ API requests always target the page origin; `?api_base=` is ignored. For develop
 
 Run `pnpm test` in `web/` for security regressions and `go test -race ./internal/...` for backend regressions. Tests use synthetic keys and local HTTP servers, never a production CPA instance.
 
+The `range=all` aggregation benchmark is in `internal/storage/summary_benchmark_test.go`. It uses fixed synthetic datasets of 10,000 and 100,000 records and separately measures the complete compatibility summary, overview rebuild, forced dashboard refresh and dashboard cache hit. Database creation, batch inserts and the WAL checkpoint are outside the timed section. Results include query time, bytes allocated and allocation count per operation. For repeatable comparisons on the same machine and Go version, run `go test ./internal/storage -run '^$' -bench '^BenchmarkSummaryAll$' -benchmem -count=5 -cpu=1`. Cache-hit results measure reuse cost and do not replace cold aggregation or rebuild measurements.
+
 Frontend stack: React 19, TypeScript, Vite, Tailwind CSS v4, Base UI, Recharts.
 
 ## Build and deployment

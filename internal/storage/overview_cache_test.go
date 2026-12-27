@@ -172,36 +172,136 @@ func TestOverviewBackgroundRefresh(t *testing.T) {
 }
 
 func TestOverviewDeleteInvalidatesInFlight(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		remove func(*Storage) (int64, error)
+	}{
+		{"range", func(s *Storage) (int64, error) { return s.DeleteRange(nil, nil) }},
+		{"filter", func(s *Storage) (int64, error) { return s.DeleteFilter(model.UsageFilter{Model: "model"}) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := cachedStore(t)
+			addCachedUsage(t, s, "deleted")
+			c := s.overviewCache()
+			original := c.load
+			read, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			c.load = func(ctx context.Context, f model.UsageFilter, h bool) (*model.SummaryResponse, error) {
+				v, e := original(ctx, f, h)
+				if calls.Add(1) == 1 {
+					close(read)
+					<-release
+				}
+				return v, e
+			}
+			done := make(chan *model.DashboardResponse, 1)
+			go func() {
+				v, e := s.GetDashboard(model.UsageFilter{}, false, false)
+				if e != nil {
+					t.Error(e)
+				}
+				done <- v
+			}()
+			<-read
+			// 作者：long。删除发生在旧数据读完、缓存发布之前，普通查询也不能重新获得被删快照。
+			n, err := test.remove(s)
+			close(release)
+			v := <-done
+			if err != nil || n != 1 {
+				t.Fatalf("delete %d %v", n, err)
+			}
+			if v == nil || v.TotalRequests != 0 || calls.Load() != 2 {
+				t.Fatalf("deleted snapshot published: value=%+v builds=%d", v, calls.Load())
+			}
+			v, err = s.GetDashboard(model.UsageFilter{}, false, false)
+			if err != nil || v.TotalRequests != 0 || calls.Load() != 2 {
+				t.Fatalf("replacement snapshot not cached: value=%+v builds=%d err=%v", v, calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestDeleteFilterImmediatelyInvalidatesSnapshots(t *testing.T) {
 	s := cachedStore(t)
-	addCachedUsage(t, s, "deleted")
-	c := s.overviewCache()
-	original := c.load
-	read, release := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	c.load = func(ctx context.Context, f model.UsageFilter, h bool) (*model.SummaryResponse, error) {
-		v, e := original(ctx, f, h)
-		if calls.Add(1) == 1 {
-			close(read)
-			<-release
+	for i, name := range []string{"target", "target", "other"} {
+		if err := s.InsertBatch([]model.UsageRecord{{RequestID: fmt.Sprint(i), Model: name, RequestedAt: time.Now(), Detail: model.UsageDetail{TotalTokens: 10}}}); err != nil {
+			t.Fatal(err)
 		}
-		return v, e
 	}
-	done := make(chan *model.DashboardResponse, 1)
-	go func() {
-		v, e := s.GetDashboard(model.UsageFilter{}, false, false)
-		if e != nil {
-			t.Error(e)
+	filters := []model.UsageFilter{{}, {Model: "target"}}
+	// 作者：long。筛选清理还会改变重叠查询与维度排行，因此不能只丢弃删除条件对应的一个缓存键。
+	for _, hourly := range []bool{false, true} {
+		for i, filter := range filters {
+			v, err := s.GetDashboard(filter, hourly, false)
+			if err != nil || v.TotalRequests != int64(3-i) {
+				t.Fatalf("warmup value=%+v err=%v", v, err)
+			}
+			if _, err := s.GetDimension(filter, hourly, "model", false); err != nil {
+				t.Fatal(err)
+			}
 		}
-		done <- v
-	}()
-	<-read
-	if n, e := s.DeleteRange(nil, nil); e != nil || n != 1 {
-		t.Fatalf("delete %d %v", n, e)
 	}
-	close(release)
-	v := <-done
-	if v == nil || v.TotalRequests != 0 || calls.Load() != 2 {
-		t.Fatal("deleted snapshot published")
+	if n, err := s.DeleteFilter(model.UsageFilter{Model: "target"}); err != nil || n != 2 {
+		t.Fatalf("delete %d %v", n, err)
+	}
+	// 作者：long。不给强刷和等待窗口，清理返回后首次普通读取必须已经反映删除结果。
+	for _, hourly := range []bool{false, true} {
+		for i, filter := range filters {
+			want := int64(1 - i)
+			v, err := s.GetDashboard(filter, hourly, false)
+			if err != nil || v.TotalRequests != want || v.TotalTokens != want*10 {
+				t.Fatalf("stale dashboard filter=%+v hourly=%v value=%+v err=%v", filter, hourly, v, err)
+			}
+			d, err := s.GetDimension(filter, hourly, "model", false)
+			if err != nil || len(d.Groups) != int(want) {
+				t.Fatalf("stale dimension value=%+v err=%v", d, err)
+			}
+			if want == 1 && (d.Groups[0].Name != "other" || d.Groups[0].Requests != 1) {
+				t.Fatalf("deleted model remained: %+v", d.Groups)
+			}
+		}
+	}
+}
+
+func TestDeleteFilterWithoutMatchesKeepsSnapshot(t *testing.T) {
+	s := cachedStore(t)
+	addCachedUsage(t, s, "retained")
+	before, err := s.GetDashboard(model.UsageFilter{}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.DeleteFilter(model.UsageFilter{Model: "missing"}); err != nil || n != 0 {
+		t.Fatalf("delete %d %v", n, err)
+	}
+	after, err := s.GetDashboard(model.UsageFilter{}, false, false)
+	if err != nil || after.TotalRequests != 1 || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("empty cleanup invalidated valid snapshot: %+v %v", after, err)
+	}
+}
+
+func TestDeleteFilterRollbackKeepsSnapshot(t *testing.T) {
+	s := cachedStore(t)
+	for _, id := range []string{"first", "second", "third"} {
+		addCachedUsage(t, s, id)
+	}
+	before, err := s.GetDashboard(model.UsageFilter{}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 作者：long。模拟删除中途失败；回滚后原记录和原快照都应保留，不能把失败的清理当作提交。
+	if _, err := s.db.Exec(`CREATE TRIGGER fail_filtered_cleanup BEFORE DELETE ON usage_records WHEN OLD.request_id='second' BEGIN SELECT RAISE(FAIL,'synthetic partial failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteFilter(model.UsageFilter{Model: "model"}); err == nil {
+		t.Fatal("expected failed deletion")
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM usage_records").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("partial deletion persisted: count=%d err=%v", count, err)
+	}
+	after, err := s.GetDashboard(model.UsageFilter{}, false, false)
+	if err != nil || after.TotalRequests != 3 || after.UpdatedAt != before.UpdatedAt {
+		t.Fatalf("failed cleanup invalidated valid snapshot: %+v %v", after, err)
 	}
 }
 

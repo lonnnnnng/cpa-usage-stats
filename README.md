@@ -102,6 +102,8 @@ cd web && pnpm install --frozen-lockfile && pnpm run dev  # 单独调试前端
 
 安全回归：在 `web/` 中执行 `pnpm test`；后端执行 `go test -race ./internal/...`。测试仅使用合成密钥和本地 HTTP 服务，不连接生产 CPA。
 
+`range=all` 的聚合基准位于 `internal/storage/summary_benchmark_test.go`，使用固定的 1 万和 10 万条合成记录，分别测完整兼容汇总、概览重算、首页强制刷新和首页缓存命中。建库、批量写入及 WAL checkpoint 均在计时外；输出查询耗时、每次分配字节数和分配次数。可用 `go test ./internal/storage -run '^$' -bench '^BenchmarkSummaryAll$' -benchmem -count=5 -cpu=1` 重复比较同机同版本结果。缓存命中只反映复用成本，不能代替冷汇总或重算数据。
+
 前端技术栈：React 19、TypeScript、Vite、Tailwind CSS v4、Base UI、Recharts。
 
 ## 构建与部署
