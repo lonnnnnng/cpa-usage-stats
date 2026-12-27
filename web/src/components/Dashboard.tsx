@@ -37,7 +37,9 @@ const REFRESH_OPTIONS = [
 const EMPTY_FILTERS: RecordsFilters = {
   model: "",
   provider: "",
+  baseUrl: "",
   apiKey: "",
+  source: "",
   authId: "",
   accountId: "",
   sessionId: "",

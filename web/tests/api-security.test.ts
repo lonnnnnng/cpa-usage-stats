@@ -21,7 +21,16 @@ import { encodeCenterState } from "./helpers/auth-fixture.ts";
 const origin = "http://127.0.0.1:8317";
 const basePath = "/v0/management/plugins/cpa-usage-stats";
 const key = "synthetic-test-key-not-a-real-secret";
-const filters = { range: "all", model: "", provider: "", apiKey: "", authId: "", sessionId: "" };
+const filters = {
+  range: "all",
+  model: "",
+  provider: "",
+  baseUrl: "",
+  apiKey: "",
+  source: "",
+  authId: "",
+  sessionId: "",
+};
 const endpoints = [
   { path: "/summary", method: "GET", call: (value: string) => fetchDashboard(value, filters) },
   { path: "/summary", method: "GET", call: (value: string) => fetchDimension(value, filters, "session") },
@@ -70,6 +79,22 @@ test("records forwards account_id and keeps fractional measurements from the res
   const url = new URL(String(fetchMock.mock.calls[0].arguments[0]));
   assert.equal(url.searchParams.get("account_id"), "acct/alpha");
   assert.deepEqual(response.items[0].measurements, measurements);
+});
+
+test("records forwards provider and outbound source filters with their API names", async () => {
+  setBrowser();
+  const fetchMock = mock.method(globalThis, "fetch", async () => Response.json({ total: 0, items: [] }));
+  await fetchRecords(
+    key,
+    { ...filters, provider: "anthropic", baseUrl: "gateway.example/v1", source: "api_key", apiKey: "client-key" },
+    1,
+    20,
+  );
+  const url = new URL(String(fetchMock.mock.calls[0].arguments[0]));
+  assert.equal(url.searchParams.get("provider"), "anthropic");
+  assert.equal(url.searchParams.get("base_url"), "gateway.example/v1");
+  assert.equal(url.searchParams.get("source"), "api_key");
+  assert.equal(url.searchParams.get("api_key"), "client-key");
 });
 
 const browserGlobals = ["window", "localStorage", "sessionStorage"] as const;

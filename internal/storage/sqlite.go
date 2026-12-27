@@ -633,12 +633,22 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 		args = append(args, filter.Model)
 	}
 	if filter.Provider != "" {
-		clauses = append(clauses, "provider = ?")
-		args = append(args, filter.Provider)
+		// 作者：long。站源里的提供商允许输入一段名称搜索，但通配符按字面匹配，避免扩大结果范围。
+		clauses = append(clauses, "provider LIKE ? ESCAPE '!'")
+		args = append(args, literalContainsPattern(filter.Provider))
+	}
+	if filter.BaseURL != "" {
+		// 作者：long。出站地址使用字面子串匹配，查询只绑定参数，不把 URL 片段当 SQL 通配符。
+		clauses = append(clauses, "base_url LIKE ? ESCAPE '!'")
+		args = append(args, literalContainsPattern(filter.BaseURL))
 	}
 	if filter.APIKey != "" {
 		clauses = append(clauses, "api_key = ?")
 		args = append(args, filter.APIKey)
+	}
+	if filter.Source != "" {
+		clauses = append(clauses, "source = ?")
+		args = append(args, filter.Source)
 	}
 	if filter.AuthID != "" {
 		clauses = append(clauses, "auth_id = ?")
@@ -677,7 +687,7 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 	}
 	if filter.Keyword != "" {
 		// 作者：long。搜索框表示字面子串，模型名中的下划线和输入的百分号不能扩大成SQL通配符。
-		kw := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(filter.Keyword) + "%"
+		kw := literalContainsPattern(filter.Keyword)
 		clauses = append(clauses, "(request_id LIKE ? ESCAPE '!' OR trace_id LIKE ? ESCAPE '!' OR selection_id LIKE ? ESCAPE '!' OR session_id LIKE ? ESCAPE '!' OR account_id LIKE ? ESCAPE '!' OR model LIKE ? ESCAPE '!' OR alias LIKE ? ESCAPE '!' OR api_key LIKE ? ESCAPE '!' OR failure_body LIKE ? ESCAPE '!')")
 		args = append(args, kw, kw, kw, kw, kw, kw, kw, kw, kw)
 	}
@@ -687,6 +697,11 @@ func buildWhere(filter model.UsageFilter) (string, []interface{}) {
 		where = "WHERE " + strings.Join(clauses, " AND ")
 	}
 	return where, args
+}
+
+// 作者：long。字段筛选与关键字都按字面子串解释，防止百分号或下划线意外匹配整批记录。
+func literalContainsPattern(value string) string {
+	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value) + "%"
 }
 
 // failureStats groups failed requests by upstream status and error type, and

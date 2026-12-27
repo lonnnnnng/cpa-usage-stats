@@ -207,7 +207,9 @@ func parseFilterAtWithError(q map[string][]string, now time.Time) (model.UsageFi
 	filter := model.UsageFilter{
 		Model:     get("model"),
 		Provider:  get("provider"),
+		BaseURL:   get("base_url"),
 		APIKey:    get("api_key"),
+		Source:    get("source"),
 		AuthID:    get("auth_id"),
 		AccountID: get("account_id"),
 		Session:   get("session_id"),

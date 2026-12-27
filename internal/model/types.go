@@ -211,7 +211,9 @@ type UsageFilter struct {
 	EndTime    *time.Time
 	Model      string
 	Provider   string
+	BaseURL    string
 	APIKey     string
+	Source     string
 	AuthID     string
 	AccountID  string
 	Session    string

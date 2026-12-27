@@ -214,7 +214,9 @@ export type TimeRange = "today" | "yesterday" | "7d" | "30d" | "all";
 export interface RecordsFilters {
   model: string;
   provider: string;
+  baseUrl: string;
   apiKey: string;
+  source: string;
   authId: string;
   accountId: string;
   sessionId: string;

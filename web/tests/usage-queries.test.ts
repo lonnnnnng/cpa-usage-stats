@@ -7,7 +7,9 @@ import type { DashboardData, RecordsFilters } from "../src/types/index.ts";
 const filters: RecordsFilters = {
   model: "",
   provider: "",
+  baseUrl: "",
   apiKey: "",
+  source: "",
   authId: "",
   accountId: "",
   sessionId: "",
@@ -72,6 +74,14 @@ test("pagination never changes summary or option cache keys; credentials isolate
   assert.notDeepEqual(
     a.records.queryKey,
     usageQueryOptions("synthetic-a", "all", { ...filters, accountId: "account-a" }, 1, 15).records.queryKey,
+  );
+  assert.notDeepEqual(
+    a.records.queryKey,
+    usageQueryOptions("synthetic-a", "all", { ...filters, baseUrl: "gateway" }, 1, 15).records.queryKey,
+  );
+  assert.notDeepEqual(
+    a.records.queryKey,
+    usageQueryOptions("synthetic-a", "all", { ...filters, source: "api_key" }, 1, 15).records.queryKey,
   );
   assert.notDeepEqual(a.options.queryKey, usageQueryOptions("synthetic-b", "all", filters, 1, 15).options.queryKey);
 });

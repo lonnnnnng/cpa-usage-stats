@@ -26,7 +26,9 @@ export interface ApiFilters {
   range: string;
   model: string;
   provider: string;
+  baseUrl?: string;
   apiKey: string;
+  source?: string;
   authId: string;
   accountId?: string;
   sessionId: string;
@@ -80,7 +82,9 @@ function filterParams(filters: ApiFilters): Record<string, string> {
     range: filters.range,
     model: filters.model,
     provider: filters.provider,
+    base_url: filters.baseUrl ?? "",
     api_key: filters.apiKey,
+    source: filters.source ?? "",
     auth_id: filters.authId,
     account_id: filters.accountId ?? "",
     session_id: filters.sessionId,

@@ -18,7 +18,7 @@ func TestRecordsEveryFilterAndCombinations(t *testing.T) {
 	}
 	defer s.Close()
 	now := time.Now()
-	base := model.UsageRecord{RequestID: "target", Model: "model_a", Provider: "provider", APIKey: "synthetic-client", AuthID: "credential", SessionID: "session", TraceID: "trace", SelectionID: "selection", Alias: "literal%_!", RequestedAt: now, Failed: true, Failure: model.UsageFailure{StatusCode: 0, Body: "network failed"}}
+	base := model.UsageRecord{RequestID: "target", Model: "model_a", Provider: "Example Provider", BaseURL: "https://Gateway.Example/v1", APIKey: "synthetic-client", Source: "api_key", AuthID: "credential", SessionID: "session", TraceID: "trace", SelectionID: "selection", Alias: "literal%_!", RequestedAt: now, Failed: true, Failure: model.UsageFailure{StatusCode: 0, Body: "network failed"}}
 	rows := []model.UsageRecord{base}
 	for i := 0; i < 8; i++ {
 		r := base
@@ -26,8 +26,10 @@ func TestRecordsEveryFilterAndCombinations(t *testing.T) {
 		switch i {
 		case 0:
 			r.Model = "other"
+			r.BaseURL = "https://other.example/v1"
 		case 1:
 			r.Provider = "other"
+			r.Source = "秘钥"
 		case 2:
 			r.APIKey = "other"
 		case 3:
@@ -46,7 +48,7 @@ func TestRecordsEveryFilterAndCombinations(t *testing.T) {
 	if err := s.InsertBatch(rows); err != nil {
 		t.Fatal(err)
 	}
-	filters := map[string]string{"model": "model_a", "provider": "provider", "api_key": "synthetic-client", "auth_id": "credential", "session_id": "session", "trace_id": "trace", "selection_id": "selection", "failed": "true"}
+	filters := map[string]string{"model": "model_a", "provider": "provider", "base_url": "gateway.example", "api_key": "synthetic-client", "source": "api_key", "auth_id": "credential", "session_id": "session", "trace_id": "trace", "selection_id": "selection", "failed": "true"}
 	query := func(q map[string][]string) model.RecordListResponse {
 		t.Helper()
 		response := Handle(s, nil, model.ManagementRequest{Path: APIBasePath + "/records", Query: q}, 90, model.RuntimeStats{})
@@ -61,6 +63,18 @@ func TestRecordsEveryFilterAndCombinations(t *testing.T) {
 		if list.Total != 8 {
 			t.Errorf("%s matched %d want 8", key, list.Total)
 		}
+	}
+	if got := query(map[string][]string{"range": {"all"}, "provider": {"EXAMPLE"}}).Total; got != 8 {
+		t.Fatalf("case-insensitive provider substring matched %d want 8", got)
+	}
+	if got := query(map[string][]string{"range": {"all"}, "source": {"api"}}).Total; got != 0 {
+		t.Fatalf("source filter used substring matching and matched %d", got)
+	}
+	if got := query(map[string][]string{"range": {"all"}, "provider": {"%"}}).Total; got != 0 {
+		t.Fatalf("provider percent was treated as a wildcard and matched %d", got)
+	}
+	if got := query(map[string][]string{"range": {"all"}, "base_url": {"_"}}).Total; got != 0 {
+		t.Fatalf("base URL underscore was treated as a wildcard and matched %d", got)
 	}
 	combined := map[string][]string{"range": {"all"}}
 	for key, value := range filters {

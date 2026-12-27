@@ -82,7 +82,9 @@ interface RecordsTabProps {
 const EMPTY_FILTERS: RecordsFilters = {
   model: "",
   provider: "",
+  baseUrl: "",
   apiKey: "",
+  source: "",
   authId: "",
   accountId: "",
   sessionId: "",
@@ -582,8 +584,11 @@ export function RecordsTab({
 }: RecordsTabProps) {
   const { formatNumber } = formatters;
   const queryClient = useQueryClient();
-  // 关键字与会话 ID 本地保留并防抖，避免每敲一个字就发一次查询
+  // 关键字和站源文本先留在本地并防抖，避免每个输入字符都触发一次查询。
   const [keyword, setKeyword] = useState(filters.keyword);
+  const [providerSearch, setProviderSearch] = useState(filters.provider);
+  const [baseUrlSearch, setBaseUrlSearch] = useState(filters.baseUrl);
+  const [sourceSearch, setSourceSearch] = useState(filters.source);
 
   const [jumpPage, setJumpPage] = useState(String(page));
   const [clearOpen, setClearOpen] = useState(false);
@@ -613,6 +618,22 @@ export function RecordsTab({
     return () => clearTimeout(timer);
   }, [keyword, filters, onFiltersChange]);
 
+  // 作者：long。站源字段按各自语义防抖，连续输入时只提交完整子串，来源值仍按完整字符串精确匹配。
+  useEffect(() => {
+    const provider = providerSearch.trim();
+    const baseUrl = baseUrlSearch.trim();
+    const source = sourceSearch.trim();
+    if (provider === filters.provider && baseUrl === filters.baseUrl && source === filters.source) return;
+    const timer = setTimeout(() => onFiltersChange({ ...filters, provider, baseUrl, source }), 300);
+    return () => clearTimeout(timer);
+  }, [providerSearch, baseUrlSearch, sourceSearch, filters, onFiltersChange]);
+
+  useEffect(() => {
+    setProviderSearch(filters.provider);
+    setBaseUrlSearch(filters.baseUrl);
+    setSourceSearch(filters.source);
+  }, [filters.provider, filters.baseUrl, filters.source]);
+
   const setFilter = (patch: Partial<RecordsFilters>) => {
     onFiltersChange({ ...filters, ...patch });
     onPageChange(1);
@@ -630,7 +651,9 @@ export function RecordsTab({
         range,
         model: filters.model,
         provider: filters.provider,
+        baseUrl: filters.baseUrl,
         apiKey: filters.apiKey,
+        source: filters.source,
         authId: filters.authId,
         accountId: filters.accountId,
         sessionId: filters.sessionId,
@@ -661,7 +684,9 @@ export function RecordsTab({
     Boolean(keyword.trim()) ||
     Boolean(filters.model) ||
     Boolean(filters.provider) ||
+    Boolean(filters.baseUrl) ||
     Boolean(filters.apiKey) ||
+    Boolean(filters.source) ||
     Boolean(filters.authId) ||
     Boolean(filters.accountId) ||
     filters.status !== "all" ||
@@ -705,12 +730,21 @@ export function RecordsTab({
               className="cpa-record-filter-control w-full min-w-0"
             />
 
-            <FilterSelect
-              value={filters.provider}
-              onChange={(value) => setFilter({ provider: value })}
-              label={t("records.filter.provider_label")}
-              allLabel={t("records.filter.provider_all")}
-              options={options.providers.map((provider) => ({ value: provider, label: provider }))}
+            <Input
+              value={providerSearch}
+              onChange={(event) => setProviderSearch(event.target.value)}
+              placeholder={t("records.filter.provider_placeholder")}
+              aria-label={t("records.filter.provider_label")}
+              title={t("records.filter.provider_hint")}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            <Input
+              value={baseUrlSearch}
+              onChange={(event) => setBaseUrlSearch(event.target.value)}
+              placeholder={t("records.filter.base_url_placeholder")}
+              aria-label={t("records.filter.base_url_label")}
+              title={t("records.filter.base_url_hint")}
               className="cpa-record-filter-control w-full min-w-0"
             />
 
@@ -723,7 +757,16 @@ export function RecordsTab({
               className="cpa-record-filter-control w-full min-w-0"
             />
 
-            {/* 作者：long。凭据与账户 ID 共用一个筛选位，避免挤压现有七项筛选布局。 */}
+            <Input
+              value={sourceSearch}
+              onChange={(event) => setSourceSearch(event.target.value)}
+              placeholder={t("records.filter.source_placeholder")}
+              aria-label={t("records.filter.source_label")}
+              title={t("records.filter.source_hint")}
+              className="cpa-record-filter-control w-full min-w-0"
+            />
+
+            {/* 作者：long。凭据与账户 ID 共用一格，站源三项独立筛选后仍保持单行栅格。 */}
             <FilterSelect
               value={
                 filters.accountId ? `account:${filters.accountId}` : filters.authId ? `auth:${filters.authId}` : ""

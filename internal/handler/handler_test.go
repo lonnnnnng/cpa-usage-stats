@@ -153,12 +153,15 @@ func TestParseFilterIncludesAccountID(t *testing.T) {
 		"range":      {"all"},
 		"auth_id":    {"auth-a"},
 		"account_id": {"account-b"},
+		"provider":   {"provider-fragment"},
+		"base_url":   {"gateway.example"},
+		"source":     {"api_key"},
 	}, time.Now())
 	if err != nil {
 		t.Fatalf("parse filter: %v", err)
 	}
-	if filter.AuthID != "auth-a" || filter.AccountID != "account-b" {
-		t.Fatalf("identity filters = auth %q, account %q", filter.AuthID, filter.AccountID)
+	if filter.AuthID != "auth-a" || filter.AccountID != "account-b" || filter.Provider != "provider-fragment" || filter.BaseURL != "gateway.example" || filter.Source != "api_key" {
+		t.Fatalf("parsed filters = %+v", filter)
 	}
 }
 

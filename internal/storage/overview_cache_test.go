@@ -335,6 +335,12 @@ func TestOverviewCacheKeyAndBounds(t *testing.T) {
 	if a != b {
 		t.Fatal("equivalent queries split")
 	}
+	emptyKey, _ := overviewKey(model.UsageFilter{}, false)
+	baseURLKey, _ := overviewKey(model.UsageFilter{BaseURL: "gateway.example"}, false)
+	sourceKey, _ := overviewKey(model.UsageFilter{Source: "api_key"}, false)
+	if baseURLKey == emptyKey || sourceKey == emptyKey {
+		t.Fatal("station-source filters were omitted from summary cache keys")
+	}
 	c.load = func(context.Context, model.UsageFilter, bool) (*model.SummaryResponse, error) {
 		return &model.SummaryResponse{}, nil
 	}
