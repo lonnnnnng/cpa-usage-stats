@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-CLIProxyAPI（CPA 8.0+）用量统计插件：通过 usage 插件接口采集请求与 Token 用量，异步写入 SQLite，并提供内嵌看板。
+CLIProxyAPI（CPA 8.2.0+）用量统计插件：通过 ABI v2 usage 接口采集请求与 Token 用量，异步写入 SQLite，并提供内嵌看板。插件仅导出 CPA ABI v2 初始化入口，不兼容 ABI v1 宿主。
 
 ## Fork 修复说明
 
@@ -38,7 +38,7 @@ CLIProxyAPI（CPA 8.0+）用量统计插件：通过 usage 插件接口采集请
 
 usage 异步事件与响应钩子可交错到达，后台批量补齐已入库记录并刷新概览缓存。临时关联仅保留计数，最多 8192 项，空闲 30 分钟后过期。新列为可空整数，历史记录显示 —，采集到空正文显示 0 B。总览按当前时间范围累加已采集的值。
 
-插件最高协商 RPC schema 16。schema 13 的请求体省略能力继续生效，schema 14–16 的会话绑定能力需要显式声明，当前插件没有声明这些能力；旧宿主仍按其支持的 schema 协商。
+插件最高协商 RPC schema 16。CPA 8.2.0 以 ABI v2 提供类型化帧和二进制正文 segment，插件用量和管理请求直接按结构解码；请求/响应正文统计只借用 segment 并读取长度，避免 JSON/Base64 编码和整段复制。schema 13 的请求体省略能力继续生效，schema 14–16 的会话绑定能力需要显式声明，当前插件没有声明这些能力。
 
 当前实现兼容 CPA v8 的 `UsageRecord.SelectionID`：
 
@@ -91,7 +91,7 @@ CPA 的非空 Request ID 表示唯一执行实例。插件在保留窗口内忽�
 
 前置要求：
 
-- Go 1.25+（需 CGO，装有 GCC 或 Clang）
+- Go 1.26.10+（需 CGO，装有 GCC 或 Clang）
 - Node.js 24+ / pnpm 12+
 
 ```bash

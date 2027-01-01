@@ -1,24 +1,10 @@
 package model
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"time"
 )
-
-// Envelope is the standard JSON envelope used by C ABI plugin communication.
-type Envelope struct {
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  *EnvelopeError  `json:"error,omitempty"`
-}
-
-// EnvelopeError represents an RPC error.
-type EnvelopeError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
 
 // UsageRecord mirrors the host v8 UsageRecord delivered via usage.handle.
 type UsageRecord struct {

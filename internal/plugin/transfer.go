@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -67,28 +66,20 @@ type requestInterceptResponse struct{}
 type responseInterceptResponse struct{}
 type streamChunkInterceptResponse struct{}
 
-func (p *Instance) handleRequestInterceptAfter(payload []byte) ([]byte, error) {
-	var req requestInterceptAfterRequest
-	if json.Unmarshal(payload, &req) == nil && strings.TrimSpace(req.RequestID) != "" {
+func (p *Instance) handleRequestInterceptAfter(req requestInterceptAfterRequest) {
+	if strings.TrimSpace(req.RequestID) != "" {
 		p.captureRequestBody(req.RequestID, req.TraceID, req.Model, req.RequestedModel, int64(len(req.Body)))
 	}
-	return okEnvelope(requestInterceptResponse{})
 }
 
-func (p *Instance) handleResponseIntercept(payload []byte) ([]byte, error) {
-	var req responseInterceptRequest
-	if json.Unmarshal(payload, &req) == nil && req.Kind == "execution" && !req.Stream {
+func (p *Instance) handleResponseIntercept(req responseInterceptRequest) {
+	if req.Kind == "execution" && !req.Stream {
 		p.captureResponseBody(req.RequestID, req.Model, int64(len(req.Body)))
 	}
-	return okEnvelope(responseInterceptResponse{})
 }
 
-func (p *Instance) handleStreamChunkIntercept(payload []byte) ([]byte, error) {
-	var req streamChunkInterceptRequest
-	if json.Unmarshal(payload, &req) == nil {
-		p.captureStreamChunk(req.RequestID, req.Model, req.ChunkIndex, int64(len(req.Body)))
-	}
-	return okEnvelope(streamChunkInterceptResponse{})
+func (p *Instance) handleStreamChunkIntercept(req streamChunkInterceptRequest) {
+	p.captureStreamChunk(req.RequestID, req.Model, req.ChunkIndex, int64(len(req.Body)))
 }
 
 func (p *Instance) captureRequestBody(requestID, traceID, modelName, requestedModel string, size int64) {

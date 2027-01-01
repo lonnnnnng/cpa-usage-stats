@@ -1,7 +1,6 @@
 package plugin
 
 import (
-	"encoding/json"
 	"log"
 	"net/http"
 	"sync"
@@ -12,6 +11,8 @@ import (
 	"cpa-usage-stats/internal/model"
 	"cpa-usage-stats/internal/storage"
 	"cpa-usage-stats/internal/worker"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	wire "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi/v2"
 )
 
 // Version is injected at build time: -ldflags "-X cpa-usage-stats/internal/plugin.Version=1.2.3".
@@ -54,35 +55,71 @@ func (p *Instance) SetEmbeddedHTML(html []byte) {
 	p.htmlContent = html
 }
 
-// HandleCall routes incoming C ABI method calls.
-func (p *Instance) HandleCall(method string, payload []byte) ([]byte, error) {
-	switch method {
+// HandleV2 routes CPA ABI v2 calls using typed records and binary frame segments.
+func (p *Instance) HandleV2(call *wire.Call) (*wire.Result, error) {
+	if call == nil {
+		return nil, pluginabi.NewError("invalid_request", "plugin call is required")
+	}
+	switch call.Method() {
 	case "plugin.register", "plugin.reconfigure":
-		// The host validates both replies identically: a reconfigure reply
-		// without metadata/capabilities drops the plugin from the runtime.
-		return p.handleRegister(payload)
+		var req registerRequest
+		if err := call.Decode(&req); err != nil {
+			return nil, pluginabi.NewError("invalid_request", err.Error())
+		}
+		result, err := p.handleRegister(req)
+		if err != nil {
+			return nil, err
+		}
+		return &wire.Result{Data: result}, nil
 	case "plugin.quiesce":
 		p.handleQuiesce()
-		return okEnvelope(struct{}{})
-	case "plugin.shutdown":
-		p.handleShutdown()
-		return okEnvelope(struct{}{})
+		return nil, nil
 	case "usage.handle":
-		return p.handleUsage(payload)
+		var record model.UsageRecord
+		if err := call.Decode(&record); err != nil {
+			return nil, pluginabi.NewError("invalid_usage_record", err.Error())
+		}
+		if err := p.handleUsage(record); err != nil {
+			return nil, err
+		}
+		return &wire.Result{Data: struct{}{}}, nil
 	case "request.intercept_before":
-		return okEnvelope(requestInterceptResponse{})
+		return &wire.Result{Data: requestInterceptResponse{}}, nil
 	case "request.intercept_after":
-		return p.handleRequestInterceptAfter(payload)
+		var req requestInterceptAfterRequest
+		// 作者：long。请求正文只用于读取长度，借用 segment 可避免将大正文复制进插件堆。
+		if err := call.Borrow(&req); err != nil {
+			return nil, pluginabi.NewError("invalid_request", err.Error())
+		}
+		p.handleRequestInterceptAfter(req)
+		return &wire.Result{Data: requestInterceptResponse{}}, nil
 	case "response.intercept_after":
-		return p.handleResponseIntercept(payload)
+		var req responseInterceptRequest
+		// 作者：long。响应正文只在当前调用中取长度，不保留回调结束即失效的借用数据。
+		if err := call.Borrow(&req); err != nil {
+			return nil, pluginabi.NewError("invalid_request", err.Error())
+		}
+		p.handleResponseIntercept(req)
+		return &wire.Result{Data: responseInterceptResponse{}}, nil
 	case "response.intercept_stream_chunk":
-		return p.handleStreamChunkIntercept(payload)
+		var req streamChunkInterceptRequest
+		// 作者：long。流块可能很大，插件只累计每块的长度，因此无需复制 segment。
+		if err := call.Borrow(&req); err != nil {
+			return nil, pluginabi.NewError("invalid_request", err.Error())
+		}
+		p.handleStreamChunkIntercept(req)
+		return &wire.Result{Data: streamChunkInterceptResponse{}}, nil
 	case "management.register":
-		return p.handleManagementRegister()
+		return &wire.Result{Data: p.handleManagementRegister()}, nil
 	case "management.handle":
-		return p.handleManagementHandle(payload)
+		var req model.ManagementRequest
+		// 作者：long。管理调用同步完成，借用 Body segment 可避免额外复制，响应由 handler 独立生成。
+		if err := call.Borrow(&req); err != nil {
+			return nil, pluginabi.NewError("invalid_management_request", err.Error())
+		}
+		return &wire.Result{Data: p.handleManagementHandle(req)}, nil
 	default:
-		return errorEnvelope("unknown_method", "unknown method: "+method), nil
+		return nil, pluginabi.NewError("unknown_method", "unknown plugin method: "+call.Method())
 	}
 }
 
@@ -129,25 +166,19 @@ var configFields = []configFieldInfo{
 	{Name: "dashboard_title", Type: "string", Default: "用量统计", Description: "管理中心菜单名称"},
 }
 
-func (p *Instance) handleRegister(payload []byte) ([]byte, error) {
-	var req registerRequest
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &req); err != nil {
-			return errorEnvelope("invalid_request", err.Error()), nil
-		}
-	}
+func (p *Instance) handleRegister(req registerRequest) (registerResponse, error) {
 	cfg, err := config.Parse(req.ConfigYAML)
 	if err != nil {
-		return errorEnvelope("invalid_config", err.Error()), nil
+		return registerResponse{}, pluginabi.NewError("invalid_config", err.Error())
 	}
 	if err := p.apply(cfg); err != nil {
 		log.Printf("[cpa-usage-stats] open storage %s failed: %v", cfg.DBPath, err)
-		return errorEnvelope("storage_unavailable", err.Error()), nil
+		return registerResponse{}, pluginabi.NewError("storage_unavailable", err.Error())
 	}
 
-	return okEnvelope(registerResponse{
-		// 作者：long。保留 schema 6 的管理兼容性，并按宿主版本协商 schema 13 的请求体省略能力。
-		SchemaVersion: min(max(req.SchemaVersion, 6), rpcSchema),
+	return registerResponse{
+		// 作者：long。只公布宿主实际提供且插件实现的 schema 版本上限。
+		SchemaVersion: min(req.SchemaVersion, rpcSchema),
 		Metadata: metadataResponse{
 			Name:             "cpa-usage-stats",
 			Version:          Version,
@@ -166,7 +197,7 @@ func (p *Instance) handleRegister(payload []byte) ([]byte, error) {
 			"response_interceptor_omit_request_bodies":        true,
 			"stream_chunk_omit_request_bodies_on_header_init": true,
 		},
-	})
+	}, nil
 }
 
 // apply swaps in cfg. Storage is reopened only when db_path changes; the
@@ -206,22 +237,17 @@ func (p *Instance) apply(cfg config.Config) error {
 	return nil
 }
 
-func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
-	var record model.UsageRecord
-	if err := json.Unmarshal(payload, &record); err != nil {
-		return errorEnvelope("invalid_usage_record", err.Error()), nil
-	}
-
+func (p *Instance) handleUsage(record model.UsageRecord) error {
 	// Enqueue never blocks, so holding the read lock keeps records from
 	// landing in a worker that apply is stopping.
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	// 作者：long。拒收必须让宿主知道，外部投递方和重载重放才能重试；成功只表示已进入异步队列。
 	if p.worker == nil {
-		return errorEnvelope("usage_unavailable", "usage worker is not accepting records"), nil
+		return pluginabi.NewError("usage_unavailable", "usage worker is not accepting records")
 	}
 	if p.worker.Excludes(record) {
-		return okEnvelope(struct{}{})
+		return nil
 	}
 	p.transferCaptureMu.Lock()
 	now := time.Now()
@@ -235,7 +261,7 @@ func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
 	}
 	if !p.worker.Enqueue(record) {
 		p.transferCaptureMu.Unlock()
-		return errorEnvelope("usage_queue_full", "usage queue is full"), nil
+		return pluginabi.NewError("usage_queue_full", "usage queue is full")
 	}
 	if record.RequestID != "" {
 		if !hasCapture {
@@ -253,15 +279,15 @@ func (p *Instance) handleUsage(payload []byte) ([]byte, error) {
 	}
 	p.transferCaptureMu.Unlock()
 
-	return okEnvelope(struct{}{})
+	return nil
 }
 
-func (p *Instance) handleManagementRegister() ([]byte, error) {
+func (p *Instance) handleManagementRegister() model.ManagementRegistrationResponse {
 	p.mu.RLock()
 	cfg := p.cfg
 	p.mu.RUnlock()
 
-	return okEnvelope(model.ManagementRegistrationResponse{
+	return model.ManagementRegistrationResponse{
 		Resources: []model.ResourceRoute{{
 			Path:        cfg.DashboardPath,
 			Menu:        cfg.DashboardTitle,
@@ -277,7 +303,7 @@ func (p *Instance) handleManagementRegister() ([]byte, error) {
 			{Method: http.MethodPost, Path: handler.APIBasePath + "/storage/reclaim", Description: "回收数据库空间"},
 			{Method: http.MethodPost, Path: handler.APIBasePath + "/storage/clear", Description: "按时间范围清理用量数据"},
 		},
-	})
+	}
 }
 
 // handleQuiesce drains buffered records into storage before a hot reload
@@ -292,12 +318,7 @@ func (p *Instance) handleQuiesce() {
 	log.Printf("[cpa-usage-stats] quiesced: buffered usage records flushed")
 }
 
-func (p *Instance) handleManagementHandle(payload []byte) ([]byte, error) {
-	var req model.ManagementRequest
-	if err := json.Unmarshal(payload, &req); err != nil {
-		return errorEnvelope("invalid_management_request", err.Error()), nil
-	}
-
+func (p *Instance) handleManagementHandle(req model.ManagementRequest) model.ManagementResponse {
 	// 清理前先独占实例并停止 worker，确保已排队记录全部落盘后再删除，
 	// 避免清理刚结束又被异步写回。清理完成后立即恢复 worker。作者：long
 	if req.Path == handler.APIBasePath+"/storage/clear" || req.Path == handler.APIBasePath+"/records/clear" {
@@ -309,12 +330,12 @@ func (p *Instance) handleManagementHandle(payload []byte) ([]byte, error) {
 		}
 		response := p.handleManagementLocked(req)
 		p.worker = worker.New(p.cfg, p.store)
-		return okEnvelope(response)
+		return response
 	}
 
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return okEnvelope(p.handleManagementLocked(req))
+	return p.handleManagementLocked(req)
 }
 
 // handleManagementLocked 由持有实例读锁的调用方执行，防止查询期间数据库被替换关闭。作者：long。
@@ -342,18 +363,7 @@ func (p *Instance) handleShutdown() {
 	log.Printf("[cpa-usage-stats] shutdown completed")
 }
 
-func okEnvelope(result any) ([]byte, error) {
-	resBytes, err := json.Marshal(result)
-	if err != nil {
-		return errorEnvelope("marshal_error", err.Error()), nil
-	}
-	return json.Marshal(model.Envelope{OK: true, Result: resBytes})
-}
-
-func errorEnvelope(code, message string) []byte {
-	raw, _ := json.Marshal(model.Envelope{
-		OK:    false,
-		Error: &model.EnvelopeError{Code: code, Message: message},
-	})
-	return raw
+// HandleShutdown is called from the ABI v2 function table when CPA unloads the plugin.
+func (p *Instance) HandleShutdown() {
+	p.handleShutdown()
 }

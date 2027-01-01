@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,16 +13,29 @@ import (
 	"cpa-usage-stats/internal/handler"
 	"cpa-usage-stats/internal/model"
 	"cpa-usage-stats/internal/storage"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	wire "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi/v2"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-// hostRegistration mirrors the fields CLIProxyAPI's validPlugin checks after
-// both plugin.register and plugin.reconfigure.
 type hostRegistration struct {
-	SchemaVersion uint32 `json:"schema_version"`
-	Metadata      struct {
-		Name, Version, Author, GitHubRepository string
-	} `json:"metadata"`
-	Capabilities map[string]bool `json:"capabilities"`
+	SchemaVersion uint32               `json:"schema_version"`
+	Metadata      pluginapi.Metadata   `json:"metadata"`
+	Capabilities  hostRegistrationCaps `json:"capabilities"`
+}
+
+type hostRegistrationCaps struct {
+	UsagePlugin                              bool `json:"usage_plugin"`
+	ManagementAPI                            bool `json:"management_api"`
+	RequestInterceptor                       bool `json:"request_interceptor"`
+	ResponseInterceptor                      bool `json:"response_interceptor"`
+	ResponseStreamInterceptor                bool `json:"response_stream_interceptor"`
+	RequestInterceptorOmitBodyBefore         bool `json:"request_interceptor_omit_body_before"`
+	ResponseInterceptorOmitRequestBodies     bool `json:"response_interceptor_omit_request_bodies"`
+	StreamChunkOmitRequestBodiesOnHeaderInit bool `json:"stream_chunk_omit_request_bodies_on_header_init"`
+	SessionBindingAdvisor                    bool `json:"session_binding_advisor"`
+	SessionBindingOutcomeObserver            bool `json:"session_binding_outcome_observer"`
+	SessionBindingRestorer                   bool `json:"session_binding_restorer"`
 }
 
 // 作者：long。先持读锁再确认写者排队，稳定重现统计查询递归读锁被写者阻塞的交错。
@@ -104,21 +118,9 @@ func TestStatsIsolationAndStorageReconfiguration(t *testing.T) {
 	}
 	statsFor := func(instance *Instance) model.RuntimeStats {
 		t.Helper()
-		payload, err := json.Marshal(model.ManagementRequest{Method: "GET", Path: handler.APIBasePath + "/stats"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, err := instance.HandleCall("management.handle", payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var env model.Envelope
-		if err := json.Unmarshal(raw, &env); err != nil || !env.OK {
-			t.Fatalf("stats envelope = %s, error = %v", raw, err)
-		}
-		var response model.ManagementResponse
-		if err := json.Unmarshal(env.Result, &response); err != nil || response.StatusCode != 200 {
-			t.Fatalf("stats response = %s, error = %v", env.Result, err)
+		var response pluginapi.ManagementResponse
+		if err := callV2(t, instance, "management.handle", pluginapi.ManagementRequest{Method: "GET", Path: handler.APIBasePath + "/stats"}, &response); err != nil || response.StatusCode != 200 {
+			t.Fatalf("stats response = %+v, error = %v", response, err)
 		}
 		var stats model.RuntimeStats
 		if err := json.Unmarshal(response.Body, &stats); err != nil {
@@ -129,11 +131,7 @@ func TestStatsIsolationAndStorageReconfiguration(t *testing.T) {
 	if statsFor(p).QueueCapacity != 17 || statsFor(other).QueueCapacity != 29 {
 		t.Fatal("runtime counters leaked across plugin instances")
 	}
-	record, err := json.Marshal(model.UsageRecord{RequestID: "before-switch", Model: "test-model", RequestedAt: time.Now()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.HandleCall("usage.handle", record); err != nil {
+	if err := callV2(t, p, "usage.handle", model.UsageRecord{RequestID: "before-switch", Model: "test-model", RequestedAt: time.Now()}, nil); err != nil {
 		t.Fatal(err)
 	}
 	newCfg := cfg
@@ -161,75 +159,82 @@ func TestStatsIsolationAndStorageReconfiguration(t *testing.T) {
 	}
 }
 
-func call(t *testing.T, method string, req any) json.RawMessage {
+func callV2(t *testing.T, p *Instance, method string, req, response any) error {
 	t.Helper()
-	payload, _ := json.Marshal(req)
-	raw, err := GetInstance().HandleCall(method, payload)
+	key, ok := wire.Lookup(wire.Plugin, method)
+	if !ok {
+		t.Fatalf("unknown test method %s", method)
+	}
+	input, err := wire.Encode(key, wire.Request, req)
 	if err != nil {
-		t.Fatalf("%s: %v", method, err)
+		t.Fatalf("encode %s: %v", method, err)
 	}
-	var env model.Envelope
-	if err := json.Unmarshal(raw, &env); err != nil || !env.OK {
-		t.Fatalf("%s: envelope %s", method, raw)
+	defer input.Expire()
+	result, err := wire.Handle(input, nil, p.HandleV2)
+	if err != nil {
+		return err
 	}
-	return env.Result
+	defer result.Expire()
+	if result.Kind == wire.Failure {
+		return wire.Decode(result, new(struct{}))
+	}
+	if response == nil {
+		return nil
+	}
+	return wire.Decode(result, response)
 }
 
 func manage(t *testing.T, path string, query map[string][]string) model.ManagementResponse {
 	t.Helper()
-	var resp model.ManagementResponse
-	result := call(t, "management.handle", model.ManagementRequest{Method: "GET", Path: path, Query: query})
-	if err := json.Unmarshal(result, &resp); err != nil {
-		t.Fatalf("decode management response: %v", err)
+	var resp pluginapi.ManagementResponse
+	if err := callV2(t, GetInstance(), "management.handle", pluginapi.ManagementRequest{Method: "GET", Path: path, Query: query}, &resp); err != nil {
+		t.Fatalf("management call: %v", err)
 	}
-	return resp
+	return model.ManagementResponse{StatusCode: resp.StatusCode, Headers: resp.Headers, Body: resp.Body}
 }
 
 func TestPluginRegistrationAndShutdown(t *testing.T) {
 	GetInstance().SetEmbeddedHTML([]byte("<!doctype html><title>dashboard</title>"))
 	cfgYAML := []byte("db_path: " + filepath.Join(t.TempDir(), "usage.db") + "\nbatch_size: 1\nflush_interval_ms: 50\n")
 
-	// Startup calls register once, then reconfigure on every later config
-	// apply. An empty reconfigure reply made the host unregister the plugin.
-	for _, tc := range []struct {
-		method     string
-		hostSchema uint32
-		wantSchema uint32
-	}{
-		{"plugin.register", 6, 6},
-		{"plugin.reconfigure", 6, 6},
-		{"plugin.reconfigure", 13, 13},
-		{"plugin.register", 16, 16},
-		{"plugin.reconfigure", 16, 16},
-		// 作者：long。极旧宿主仍协商到管理接口兼容下限，避免用未匹配的 JSON 响应语义误解插件结果。
-		{"plugin.reconfigure", 1, 6},
-	} {
+	// 作者：long。CPA 8.2.0 以 ABI v2 和 schema 16 注册，重配置需返回完整注册信息。
+	for _, method := range []string{"plugin.register", "plugin.reconfigure"} {
 		var reg hostRegistration
-		result := call(t, tc.method, map[string]any{"config_yaml": cfgYAML, "schema_version": tc.hostSchema})
-		if err := json.Unmarshal(result, &reg); err != nil {
-			t.Fatalf("%s: decode: %v", tc.method, err)
+		if err := callV2(t, GetInstance(), method, registerRequest{ConfigYAML: cfgYAML, SchemaVersion: rpcSchema}, &reg); err != nil {
+			t.Fatalf("%s: %v", method, err)
 		}
 		m := reg.Metadata
-		if m.Name == "" || m.Version == "" || m.Author == "" || m.GitHubRepository == "" || !reg.Capabilities["usage_plugin"] {
-			t.Fatalf("%s: host would reject registration %+v", tc.method, reg)
+		if m.Name == "" || m.Version == "" || m.Author == "" || m.GitHubRepository == "" || !reg.Capabilities.UsagePlugin {
+			t.Fatalf("%s: host would reject registration %+v", method, reg)
 		}
-		if reg.SchemaVersion != tc.wantSchema {
-			t.Errorf("%s with host schema %d: got schema %d, want %d", tc.method, tc.hostSchema, reg.SchemaVersion, tc.wantSchema)
+		if reg.SchemaVersion != rpcSchema {
+			t.Errorf("%s got schema %d, want %d", method, reg.SchemaVersion, rpcSchema)
 		}
-		for _, capability := range []string{"request_interceptor", "response_interceptor", "response_stream_interceptor", "request_interceptor_omit_body_before", "response_interceptor_omit_request_bodies", "stream_chunk_omit_request_bodies_on_header_init"} {
-			if !reg.Capabilities[capability] {
-				t.Fatalf("body transfer capability missing: %s", capability)
-			}
+		if !reg.Capabilities.ManagementAPI || !reg.Capabilities.RequestInterceptor || !reg.Capabilities.ResponseInterceptor || !reg.Capabilities.ResponseStreamInterceptor || !reg.Capabilities.RequestInterceptorOmitBodyBefore || !reg.Capabilities.ResponseInterceptorOmitRequestBodies || !reg.Capabilities.StreamChunkOmitRequestBodiesOnHeaderInit {
+			t.Fatalf("body transfer capabilities missing: %+v", reg.Capabilities)
 		}
-		for _, capability := range []string{"session_binding_advisor", "session_binding_outcome_observer", "session_binding_restorer"} {
-			if reg.Capabilities[capability] {
-				t.Fatalf("plugin must not opt into unimplemented capability: %s", capability)
-			}
+		if reg.Capabilities.SessionBindingAdvisor || reg.Capabilities.SessionBindingOutcomeObserver || reg.Capabilities.SessionBindingRestorer {
+			t.Fatalf("plugin must not opt into unimplemented session binding: %+v", reg.Capabilities)
 		}
+	}
+	var routes struct {
+		Routes    []pluginapi.ManagementRoute `json:"routes"`
+		Resources []pluginapi.ResourceRoute   `json:"resources"`
+	}
+	if err := callV2(t, GetInstance(), "management.register", pluginapi.ManagementRegistrationRequest{
+		BasePath:         "/v0/management",
+		ResourceBasePath: "/v0/resource/plugins/cpa-usage-stats",
+	}, &routes); err != nil {
+		t.Fatalf("management registration: %v", err)
+	}
+	if len(routes.Routes) != 8 || len(routes.Resources) != 1 || routes.Resources[0].Path != "/dashboard" {
+		t.Fatalf("management routes = %+v", routes)
 	}
 
 	requestedAt := time.Now()
-	call(t, "usage.handle", model.UsageRecord{RequestID: "req-1", TraceID: "trace-1", SelectionID: "selection-1", Model: "gpt-5", SessionID: "sess-1", ResponseModel: "gpt-5.2", RequestedAt: requestedAt, Detail: model.UsageDetail{TotalTokens: 100, CacheReadTokens: 30}})
+	if err := callV2(t, GetInstance(), "usage.handle", model.UsageRecord{RequestID: "req-1", TraceID: "trace-1", SelectionID: "selection-1", Model: "gpt-5", SessionID: "sess-1", ResponseModel: "gpt-5.2", RequestedAt: requestedAt, Detail: model.UsageDetail{TotalTokens: 100, CacheReadTokens: 30}}, nil); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(200 * time.Millisecond)
 
 	resp := manage(t, handler.APIBasePath+"/summary", map[string][]string{"range": {"today"}})
@@ -269,11 +274,13 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 	}
 
 	// 作者：long。暂停后明确拒收，宿主可重试；管理查询与已落盘数据仍可用。
-	call(t, "plugin.quiesce", nil)
-	raw, err := GetInstance().HandleCall("usage.handle", []byte(`{"RequestID":"req-2","Model":"gpt-5"}`))
-	var rejected model.Envelope
-	if err != nil || json.Unmarshal(raw, &rejected) != nil || rejected.OK || rejected.Error.Code != "usage_unavailable" {
-		t.Fatalf("quiesced usage must report rejection: %s %v", raw, err)
+	if err := callV2(t, GetInstance(), "plugin.quiesce", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	err := callV2(t, GetInstance(), "usage.handle", model.UsageRecord{RequestID: "req-2", Model: "gpt-5"}, nil)
+	var rpcErr *pluginabi.Error
+	if !errors.As(err, &rpcErr) || rpcErr.Code != "usage_unavailable" {
+		t.Fatalf("quiesced usage must report rejection: %v", err)
 	}
 	time.Sleep(120 * time.Millisecond)
 	resp = manage(t, handler.APIBasePath+"/records", nil)
@@ -290,5 +297,5 @@ func TestPluginRegistrationAndShutdown(t *testing.T) {
 		t.Errorf("resource route leaked data: %s %s", resp.Headers.Get("Content-Type"), resp.Body)
 	}
 
-	call(t, "plugin.shutdown", nil)
+	GetInstance().handleShutdown()
 }

@@ -45,4 +45,10 @@ jobs:
       - name: Backend Build Check
         run: |
           CGO_ENABLED=1 go build -buildmode=c-shared -o test-build.so .
+          symbols="$(nm -D --defined-only test-build.so)"
+          echo "$symbols" | grep -Eq '[[:space:]]cliproxy_plugin_init_v2$'
+          if echo "$symbols" | grep -Eq '[[:space:]]cliproxy_plugin_init$'; then
+            echo "legacy ABI v1 initializer must not be exported" >&2
+            exit 1
+          fi
           rm -f test-build.so test-build.h

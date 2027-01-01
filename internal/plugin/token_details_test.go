@@ -3,11 +3,13 @@ package plugin
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"cpa-usage-stats/internal/config"
 	"cpa-usage-stats/internal/handler"
 	"cpa-usage-stats/internal/model"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 // 作者：long。从宿主原始JSON贯穿异步队列、SQLite及管理API，防止可选字段只声明却未真正落盘。
@@ -30,21 +32,24 @@ func TestOptionalTokenDetailsThroughPlugin(t *testing.T) {
 		{"AudioOutputTokens", "audio_output_tokens"},
 	}
 	for _, variant := range []string{"values", "zeros", "missing"} {
-		detail := map[string]any{"InputTokens": 100, "OutputTokens": 20, "TotalTokens": 120}
+		detail := pluginapi.UsageDetail{InputTokens: 100, OutputTokens: 20, TotalTokens: 120}
 		for i, field := range fields {
-			if variant == "values" {
-				detail[field.input] = i + 1
-			} else if variant == "zeros" {
-				detail[field.input] = 0
-			} else if i%2 == 0 {
-				detail[field.input] = nil
+			value := reflect.ValueOf(&detail).Elem().FieldByName(field.input)
+			if !value.IsValid() || value.Kind() != reflect.Pointer || value.Type().Elem().Kind() != reflect.Int64 {
+				t.Fatalf("SDK optional token field %s has unexpected type", field.input)
+			}
+			if variant != "missing" {
+				n := int64(0)
+				if variant == "values" {
+					n = int64(i + 1)
+				}
+				ptr := reflect.New(value.Type().Elem())
+				ptr.Elem().SetInt(n)
+				value.Set(ptr)
 			}
 		}
-		payload, _ := json.Marshal(map[string]any{"RequestID": variant, "Detail": detail})
-		raw, err := p.HandleCall("usage.handle", payload)
-		var env model.Envelope
-		if err != nil || json.Unmarshal(raw, &env) != nil || !env.OK {
-			t.Fatalf("usage failed: %s %v", raw, err)
+		if err := callV2(t, p, "usage.handle", pluginapi.UsageRecord{RequestID: variant, Detail: detail}, nil); err != nil {
+			t.Fatalf("usage failed: %v", err)
 		}
 	}
 	p.handleQuiesce()

@@ -74,6 +74,12 @@ jobs:
 
           echo "==> Building CGO shared library: ${LIB_NAME} for linux/arm64..."
           go build -buildmode=c-shared -ldflags="-s -w -X cpa-usage-stats/internal/plugin.Version=${VERSION}" -o "${LIB_NAME}" .
+          symbols="$(nm -D --defined-only "${LIB_NAME}")"
+          echo "$symbols" | grep -Eq '[[:space:]]cliproxy_plugin_init_v2$'
+          if echo "$symbols" | grep -Eq '[[:space:]]cliproxy_plugin_init$'; then
+            echo "legacy ABI v1 initializer must not be exported" >&2
+            exit 1
+          fi
           rm -f "cpa-usage-stats.h"
 
           echo "==> Packaging into ${ZIP_NAME}..."

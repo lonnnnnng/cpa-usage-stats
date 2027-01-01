@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-CLIProxyAPI (CPA 8.0+) usage statistics plugin: collects request and token usage through the usage plugin API, persists it asynchronously to SQLite, and ships an embedded dashboard.
+CLIProxyAPI (CPA 8.2.0+) usage statistics plugin: collects request and token usage through the ABI v2 usage API, persists it asynchronously to SQLite, and ships an embedded dashboard. It exports only the CPA ABI v2 initialization entry point and does not support ABI v1 hosts.
 
 ## Fork fixes
 
@@ -80,11 +80,11 @@ Request size comes from the after-auth request interceptor. Successful non-strea
 
 Asynchronous usage events and response hooks can arrive in either order. Batched background updates complete stored records and invalidate overview caches. In-memory associations retain counters for up to 8192 executions and expire after 30 idle minutes. Nullable columns preserve missing historical values as —, while observed empty bodies show 0 B. Overview totals sum collected samples in the selected time range.
 
-The plugin negotiates RPC schema up to 16. Schema 13 request-body omission remains available. Session-binding capabilities added in schemas 14–16 require explicit opt-in, which this plugin does not declare. Older hosts continue to negotiate the schema they support.
+The plugin negotiates RPC schema up to 16. CPA 8.2.0 ABI v2 provides typed frames and binary body segments. Usage and management calls are decoded directly as records, while body-size hooks borrow segments and read their lengths without JSON/Base64 encoding or copying the full body. Schema 13 request-body omission remains available. Session-binding capabilities added in schemas 14–16 require explicit opt-in, which this plugin does not declare.
 
 Requirements:
 
-- Go 1.25+ with CGO (GCC or Clang)
+- Go 1.26.10+ with CGO (GCC or Clang)
 - Node.js 24+ / pnpm 12+
 
 ```bash
